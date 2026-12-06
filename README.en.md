@@ -48,13 +48,14 @@ Fabric, Forge, and NeoForge are loaders for Java CustomSkinLoader. This mod requ
 
 ## Installation and downloads
 
-These files ship with the local Preview delivery. There is no public GitHub Release, Modrinth page, or CurseForge page.
+Download Horizon CSL 0.2.9 Preview.1 from the [GitHub Pre-release](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.2.9-preview.1).
 
 | File | Purpose |
 | --- | --- |
-| `Horizon-CSL-0.2.9-Preview.hmod` | Mod package for the Horizon Launcher |
-| `Horizon-CSL-0.2.9-Preview-source.zip` | Archived source for this build |
-| `SHA256SUMS.txt` | Checksum manifest for the original Preview delivery |
+| [Horizon-CSL-0.2.9-Preview.hmod](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/Horizon-CSL-0.2.9-Preview.hmod) | Mod package for the Horizon Launcher |
+| [Horizon-CSL-0.2.9-Preview-source.zip](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/Horizon-CSL-0.2.9-Preview-source.zip) | Archived source for this build |
+| [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/SHA256SUMS.txt) | SHA-256 checksum manifest |
+| [RELEASE_NOTES.md](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/RELEASE_NOTES.md) | Release notes |
 
 1. Use the official Horizon Launcher to prepare Minecraft Java 26.3 and pinned Horizon build `f1bb66f353cf67f2aa4665293fc75c8d91186fc7`.
 2. Open **Mods** in a test instance and import and enable the `.hmod`. Verify its source, approve native code when the Launcher prompts, and run **Native Build**.
