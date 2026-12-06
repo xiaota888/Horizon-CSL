@@ -1,0 +1,229 @@
+fn apply_players(value: (), game: &mut Game<'_>) {
+    let _policy_frame = horizon_csl::horizon::policy_frame();
+    let _release_prior_models = horizon_csl::horizon::live_geometry::UpdateFinished;
+    let _ = value;
+    use horizon_csl::horizon::{diagnostics, hd_atlas, server_profiles, spectator};
+    ::std::thread_local! {
+        static SPECTATOR_VIEW: ::std::cell::RefCell<Option<spectator::View>> = const {
+            ::std::cell::RefCell::new(None)
+        };
+    }
+    horizon_csl::provider::install_signature_verifier(|der, message, signature| {
+        horizon_protocol::rsa::RsaPublicKey::from_der(der).is_ok_and(|key| {
+            key.verify(
+                horizon_protocol::rsa::SignatureHash::Sha1,
+                message,
+                signature,
+            )
+        })
+    });
+    let Some(remote) = game.remote.as_ref() else {
+        SPECTATOR_VIEW.with_borrow_mut(|view| spectator::refresh(view, None));
+        return;
+    };
+    let mut players: Vec<_> = remote
+        .players
+        .iter()
+        .filter(|(uuid, _)| !server_profiles::left(**uuid))
+        .map(|(uuid, name)| horizon_csl::horizon::Identity::new(*uuid, name.clone()))
+        .collect();
+    if !players.iter().any(|p| p.uuid == remote.profile) {
+        players.push(horizon_csl::horizon::Identity::new(
+            remote.profile,
+            remote.profile_name.clone(),
+        ));
+    }
+    for (id, uuid) in &remote.level_players {
+        // RemovePlayerInfo and RemoveEntities are separate. A retained
+        // level entity must not start a new profile request for a departed UUID.
+        if !players.iter().any(|p| p.uuid == *uuid) && !server_profiles::left(*uuid) {
+            if let Some(name) = remote.level_player_names.get(id) {
+                players.push(horizon_csl::horizon::Identity::new(*uuid, name.clone()));
+            }
+        }
+    }
+    // 不从 Horizon 的 signed=存在签名 快照回退；只使用完整原始 Property 验证结果。
+    // The live session owns the address. The reconnect target can refer to a previous server.
+    let address = (game.integrated.is_none() && !game.server_is_lan() && remote.logged_in)
+        .then(|| remote.session.address.clone());
+    for player in &mut players {
+        player.player = true;
+        if let Some(snapshot) = horizon_csl::horizon::server_profiles::snapshot(player.uuid) {
+            player.server = Default::default();
+            player.revision = snapshot.revision;
+            player.epoch = snapshot.epoch;
+            if let Some(property) = snapshot.property {
+                player.texture_property = Some(property.value);
+                player.texture_signature = property.signature;
+            }
+        }
+        player.server_address = address.clone();
+    }
+    let root = horizon_client::logging::player_dir().join("CustomSkinLoader");
+    let mut verified = std::collections::HashMap::new();
+    let ready = horizon_csl::horizon::poll_players(root, players);
+    hd_atlas::keep_live_extra_large(game.gui.atlas.revision, |owner| {
+        ready.iter().any(|result| {
+            [&result.skin, &result.cape, &result.elytra].into_iter()
+                .filter_map(|slot| slot.as_ref())
+                .any(|texture| texture.location == owner)
+        })
+    });
+    for result in ready {
+        for texture in [
+            result.skin.as_ref(),
+            result.cape.as_ref(),
+            result.elytra.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            hd_atlas::stage(texture);
+            let atlas = &game.gui.atlas;
+            let atlas_size = (atlas.width, atlas.height);
+            let resident = game.skin_slots.contains(&texture.location)
+                .then(|| atlas.sprites.get(&texture.location)).flatten();
+            let upgrade = resident.zip(texture.hd.as_ref()).is_some_and(|(rect, hd)| {
+                hd_atlas::can_promote_extra_large(
+                    atlas.revision, &texture.location, (hd.width, hd.height),
+                    rect.texels(atlas_size),
+                    hd.width.max(hd.height) > 1024 && atlas.sprites
+                        .get(&hd_atlas::slot_key(hd_atlas::EXTRA_LARGE_SLOT))
+                        .is_some_and(|slot| slot.texels(atlas_size) == (2048, 2048)),
+                )
+            });
+            if resident.is_some() && !upgrade {
+                game.again_skin(&texture.location);
+            } else {
+                // The bytes are already ready. Do not also queue the host's
+                // cached copy for a redundant store on the next frame.
+                game.store_skin(texture.location.clone(), texture.rgba.as_ref().clone());
+                if diagnostics::enabled()
+                    && let Some(hd) = texture.hd.as_ref()
+                    && hd.width.max(hd.height) > 1024
+                    && let Some(rect) = game.gui.atlas.sprites.get(&texture.location)
+                {
+                    let shown = rect.texels(atlas_size);
+                    if shown.0.max(shown.1) <= 64 {
+                        diagnostics::extra_large_compatibility_alias(
+                            game.gui.atlas.revision, &texture.location, (hd.width, hd.height), shown,
+                        );
+                    }
+                }
+                if upgrade {
+                    game.again_skin(&texture.location);
+                }
+            }
+        }
+        let Some(remote) = game.remote.as_mut() else {
+            continue;
+        };
+        if horizon_csl::horizon::state::update_tab_skin(
+            &mut remote.skins,
+            result.uuid,
+            &result.skin,
+        ) {
+            remote.skins_revision = remote.skins_revision.wrapping_add(1);
+        }
+        if diagnostics::enabled() && result.skin.as_ref().is_some() {
+            verified.insert(result.uuid, result.signed_skin);
+        }
+        let ids: std::collections::HashSet<_> = remote
+            .level_players
+            .iter()
+            .filter(|(_, uuid)| **uuid == result.uuid)
+            .map(|(id, _)| *id as u32)
+            .collect();
+        let own = remote.profile == result.uuid;
+        let selected_skin = match &result.skin {
+            horizon_csl::horizon::state::Change::Set(skin) => {
+                Some((skin.location.as_str(), result.slim))
+            }
+            horizon_csl::horizon::state::Change::Clear => {
+                let location = horizon_client::tab_list::default_skin(result.uuid);
+                Some((location, location.contains("/slim/")))
+            }
+            horizon_csl::horizon::state::Change::Keep => None,
+        };
+        let skin_layers = selected_skin.and_then(|(location, slim)| {
+            let kind = game
+                .mobs
+                .iter()
+                .find(|mob| ids.contains(&mob.id))
+                .or_else(|| game.player_model.as_ref().filter(|_| own))?
+                .kind
+                .clone();
+            game.skin_3d_model(&kind, location, slim)
+        });
+        for mob in game.mobs.iter_mut().filter(|m| ids.contains(&m.id)) {
+            if let Some((location, slim)) = selected_skin {
+                mob.skin = Some(location.into());
+                mob.slim = slim;
+                mob.skin_3d = skin_layers.clone();
+            }
+            if let Some(cape) = result.cape.as_ref() {
+                mob.cape = Some(cape.location.clone());
+            }
+            if matches!(result.cape, horizon_csl::horizon::state::Change::Clear) {
+                mob.cape = None;
+            }
+        }
+        if own {
+            if let Some(mob) = game.player_model.as_mut() {
+                if let Some((location, slim)) = selected_skin {
+                    mob.skin = Some(location.into());
+                    mob.slim = slim;
+                    mob.skin_3d = skin_layers;
+                }
+                if game.settings.file.bool("modelPart_cape") {
+                    if let Some(cape) = result.cape.as_ref() {
+                        mob.cape = Some(cape.location.clone());
+                    }
+                }
+                if matches!(result.cape, horizon_csl::horizon::state::Change::Clear)
+                    || !game.settings.file.bool("modelPart_cape")
+                {
+                    mob.cape = None;
+                }
+            }
+        }
+    }
+    if let Some(remote) = game.remote.as_mut() {
+        remote.skins_revision = horizon_csl::horizon::state::commit_tab_revision(
+            &remote.skins,
+            remote.skins_revision,
+            |id, location| {
+                if diagnostics::enabled() {
+                    diagnostics::tab_change(id, server_profiles::epoch(), location, verified.get(&id).copied());
+                }
+            },
+        );
+    }
+    let view = game
+        .remote
+        .as_ref()
+        .filter(|_| game.spectator())
+        .map(|remote| {
+            let camera = game.remote_camera_id();
+            spectator::View {
+                epoch: server_profiles::epoch(),
+                observer: remote.profile,
+                target: camera.map(|id| (id, remote.level_players.get(&(id as i32)).copied())),
+                target_cape: camera
+                    .and_then(|id| game.mobs.iter().find(|m| m.id == id))
+                    .and_then(|m| m.cape.clone()),
+                skins_revision: remote.skins_revision,
+                listed: remote.listed.iter().copied().collect(),
+            }
+        });
+    if SPECTATOR_VIEW.with_borrow_mut(|previous| {
+        let changed = spectator::refresh(previous, view);
+        if changed {
+            diagnostics::spectator_view(previous.as_ref());
+        }
+        changed
+    }) && game.spectator_gui.is_menu_active()
+    {
+        game.spectator_gui = Default::default();
+    }
+}

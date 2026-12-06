@@ -1,0 +1,30 @@
+[package]
+name = "horizon-csl"
+version = "0.2.9"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Native Horizon port of CustomSkinLoader (in development)"
+
+[dependencies]
+# The pinned SDK's API crate, fetched into .horizon/sdk/ by any `cargo horizon-mod` command (the
+# launcher builds against its own copy of the same build). Any other registry dependency must be
+# pinned in the supplied SDK-aligned Cargo.lock before building.
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+sha2 = "0.10"
+base64 = "0.22"
+log = "0.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+uuid = { version = "1", features = ["v4", "serde"] }
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
+native-tls = "=0.2.14"
+url = "=2.5.8"
+flate2 = "=1.1.10"
+
+[target.'cfg(windows)'.dependencies]
+# SDK 的 errno/rustix/tempfile 图绑定 windows-sys 0.59，不能升级其边。
+schannel = "=0.1.27"
+

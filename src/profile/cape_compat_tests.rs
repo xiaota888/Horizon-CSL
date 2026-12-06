@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use image::{Rgba, RgbaImage};
+use std::{io::Cursor, path::PathBuf};
+
+fn patterned(width: u32, height: u32) -> RgbaImage {
+    RgbaImage::from_fn(width, height, |x, y| {
+        Rgba([y as u8, (x * 3) as u8, (x ^ y) as u8, (x + y) as u8])
+    })
+}
+
+fn png(image: &RgbaImage) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+fn evidence(name: &str, bytes: &[u8]) {
+    if let Some(root) = std::env::var_os("HORIZON_CSL_STAGE2_EVIDENCE") {
+        let root = PathBuf::from(root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(name), bytes).unwrap();
+    }
+}
+
+#[test]
+fn stage2_static_square_cape_keeps_every_row() {
+    let original = patterned(128, 128);
+    let png = png(&original);
+    let (cape, _) = Textures::default()
+        .prepare(&png, 1, true, None, &AtomicBool::new(false))
+        .unwrap();
+    assert!(cape.animation.is_none());
+    let upload = cape.hd.as_ref().unwrap();
+    println!(
+        "128×128 PNG without .mcmeta staged {}×{}",
+        upload.width, upload.height
+    );
+    assert_eq!((upload.width, upload.height), (128, 128));
+    assert_eq!(upload.rgba.as_slice(), original.as_raw());
+    evidence("static-128x128.png", &png);
+    evidence("static-128x128-upload.rgba", &upload.rgba);
+}
+
+#[test]
+fn stage2_missing_or_invalid_metadata_preserves_the_full_cape() {
+    let textures = Textures::default();
+    let cancel = AtomicBool::new(false);
+    for (width, height) in [(64, 64), (128, 128), (192, 96), (256, 384), (512, 512)] {
+        let original = patterned(width, height);
+        let bytes = png(&original);
+        for (name, metadata) in [
+            ("absent", None),
+            ("zero-bytes", Some(b"".as_slice())),
+            ("no-animation-object", Some(b"{}".as_slice())),
+            ("null-animation", Some(br#"{"animation":null}"#.as_slice())),
+            ("invalid-json", Some(br#"{"animation":"#.as_slice())),
+            (
+                "empty-frames",
+                Some(br#"{"animation":{"frames":[]}}"#.as_slice()),
+            ),
+            (
+                "invalid-frame-type",
+                Some(br#"{"animation":{"frames":["1"]}}"#.as_slice()),
+            ),
+            (
+                "negative-index",
+                Some(br#"{"animation":{"frames":[-1]}}"#.as_slice()),
+            ),
+            (
+                "outside-sheet",
+                Some(br#"{"animation":{"frames":[32]}}"#.as_slice()),
+            ),
+            (
+                "bad-duration",
+                Some(br#"{"animation":{"frames":[{"index":0,"time":0}]}}"#.as_slice()),
+            ),
+            (
+                "invalid-height",
+                Some(br#"{"animation":{"height":17}}"#.as_slice()),
+            ),
+        ] {
+            let (cape, _) = textures
+                .prepare(&bytes, 1, true, metadata, &cancel)
+                .unwrap();
+            assert!(cape.animation.is_none(), "{width}×{height}: {name}");
+            let upload = cape.hd.as_ref().unwrap();
+            assert_eq!((upload.width, upload.height), (width, height), "{name}");
+            assert_eq!(upload.rgba.as_slice(), original.as_raw(), "{name}");
+            if (width, height) == (128, 128)
+                && let Some(metadata) = metadata
+            {
+                evidence(&format!("static-{name}.mcmeta"), metadata);
+            }
+        }
+        println!("static {width}×{height}: full RGBA for absent metadata and ten invalid variants");
+    }
+}
+
+#[test]
+fn stage2_valid_cape_metadata_controls_upload_frames_and_playback() {
+    use crate::horizon::hd_atlas;
+    use std::collections::HashSet;
+
+    let textures = Textures::default();
+    let cancel = AtomicBool::new(false);
+    for width in [64, 128, 256] {
+        let height = width / 2;
+        let original = RgbaImage::from_fn(width, height * 3, |x, y| {
+            Rgba([
+                31 + (y / height) as u8 * 60,
+                x as u8,
+                (y % height) as u8,
+                255,
+            ])
+        });
+        let bytes = png(&original);
+        let metadata = br#"{"animation":{"frametime":3,"frames":[2,{"index":0,"time":2},1]}}"#;
+        let (cape, _) = textures
+            .prepare(&bytes, 1, true, Some(metadata), &cancel)
+            .unwrap();
+        assert!(cape.animation.is_some());
+        let initial = cape.hd.as_ref().unwrap();
+        let frame = |index: usize| {
+            let stride = (width * height * 4) as usize;
+            &original.as_raw()[index * stride..(index + 1) * stride]
+        };
+        assert_eq!((initial.width, initial.height), (width, height));
+        assert_eq!(initial.rgba.as_slice(), frame(2));
+
+        for (meta, expected) in [
+            (br#"{"animation":{}}"#.as_slice(), [0, 1, 2, 0]),
+            (br#"{"animation":{"frametime":2}}"#.as_slice(), [0, 0, 1, 1]),
+        ] {
+            let (defaulted, _) = textures
+                .prepare(&bytes, 1, true, Some(meta), &cancel)
+                .unwrap();
+            let animation = defaulted.animation.unwrap();
+            for (tick, index) in expected.into_iter().enumerate() {
+                assert_eq!(
+                    animation.pixels(animation.sample(tick as u64)),
+                    frame(index)
+                );
+            }
+        }
+
+        let revision = 290_200 + u64::from(width);
+        hd_atlas::stage(&cape);
+        let (slot, _) = hd_atlas::choose_slot(revision, &cape.location, |_| true).unwrap();
+        let live = HashSet::from([cape.location.clone()]);
+        hd_atlas::next_frame(revision, &live);
+        let mut updates = Vec::new();
+        for tick in 0..=8 {
+            hd_atlas::animate_slots(
+                revision,
+                tick,
+                |location| live.contains(location),
+                |index, key, w, h| {
+                    assert_eq!(
+                        (index, key, w, h),
+                        (slot, cape.location.as_str(), width, height)
+                    );
+                    Some(())
+                },
+                |(), w, h, rgba| {
+                    assert_eq!((w, h), (width, height));
+                    updates.push((tick, rgba));
+                },
+            );
+        }
+        assert_eq!(updates.len(), 4);
+        for ((tick, pixels), (time, index)) in updates.iter().zip([(0, 2), (3, 0), (5, 1), (8, 2)])
+        {
+            assert_eq!(*tick, time);
+            assert_eq!(pixels.as_slice(), frame(index));
+            println!(
+                "animated {width}×{height}: tick {tick}, frame {index}, {} RGBA bytes",
+                pixels.len()
+            );
+            if width == 128 {
+                evidence(
+                    &format!("animation-128x64-tick{tick}-frame{index}.rgba"),
+                    pixels,
+                );
+            }
+        }
+        if width == 128 {
+            evidence("animation-128x192.png", &bytes);
+            evidence("animation-128x192.png.mcmeta", metadata);
+            evidence("animation-128x64-initial.rgba", &initial.rgba);
+        }
+    }
+}

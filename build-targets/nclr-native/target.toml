@@ -1,0 +1,6 @@
+id = "nclr-native"
+api = "NCLR Native"
+launcher_source = "https://github.com/NativeCraftLauncherRust/NCLR"
+status = "awaiting-verified-native-sdk"
+sdk_path = "sdk/"
+artifacts_path = "artifacts/"
