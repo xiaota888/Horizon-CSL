@@ -19,7 +19,7 @@
 > [!NOTE]
 > **Horizon CSL 0.2.9 Preview** · `READY WITH LIMITATIONS`
 >
-> 适用于 Minecraft Java 26.3 与 Horizon `f1bb66f`（Native API 0.2）。当前为本地交付的预览测试包，完整移植仍在推进。
+> 适用于 Minecraft Java 26.3 与 Horizon `f1bb66f`（Native API 0.2）。当前已通过 GitHub Pre-release 提供预览测试包，完整移植仍在推进。
 
 Horizon CSL 是独立的客户端模组，以 Java CustomSkinLoader v15.1 为参考，加载玩家皮肤、披风、独立 Elytra 翼纹理及玩家头颅纹理，并兼容已验证的 CSL 配置和皮肤站接口。
 
