@@ -48,13 +48,14 @@ Fabric、Forge 和 NeoForge 属于 Java CustomSkinLoader 的加载环境。安�
 
 ## 安装与下载
 
-以下文件随本地 Preview 交付。当前没有公开 GitHub Release、Modrinth 或 CurseForge 下载页。
+在 [GitHub Pre-release](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.2.9-preview.1) 下载 Horizon CSL 0.2.9 Preview.1。
 
 | 文件 | 用途 |
 | --- | --- |
-| `Horizon-CSL-0.2.9-Preview.hmod` | 导入 Horizon Launcher 的模组包 |
-| `Horizon-CSL-0.2.9-Preview-source.zip` | 与本次构建对应的封存源码 |
-| `SHA256SUMS.txt` | 原 Preview 交付文件的校验清单 |
+| [Horizon-CSL-0.2.9-Preview.hmod](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/Horizon-CSL-0.2.9-Preview.hmod) | 导入 Horizon Launcher 的模组包 |
+| [Horizon-CSL-0.2.9-Preview-source.zip](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/Horizon-CSL-0.2.9-Preview-source.zip) | 与本次构建对应的封存源码 |
+| [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/SHA256SUMS.txt) | SHA-256 校验清单 |
+| [RELEASE_NOTES.md](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/RELEASE_NOTES.md) | 发布说明 |
 
 1. 在 Horizon 官方 Launcher 中准备 Minecraft Java 26.3 与固定 Horizon 构建 `f1bb66f353cf67f2aa4665293fc75c8d91186fc7`。
 2. 在测试实例的 **Mods** 页面导入并启用 `.hmod`。确认来源后按 Launcher 提示信任原生代码，执行 **Native Build**。
