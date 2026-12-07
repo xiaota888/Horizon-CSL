@@ -3,7 +3,7 @@
 <p align="center"><strong>A native Rust skin loader for Horizon, based on the core behavior of CustomSkinLoader.</strong></p>
 
 <p align="center">
-  <a href="#version-and-status"><img src="https://img.shields.io/badge/Version-0.2.9%20Preview-2f6feb" alt="Version 0.2.9 Preview"></a>
+  <a href="#version-and-status"><img src="https://img.shields.io/badge/Version-0.2.9%20Preview.2-2f6feb" alt="Version 0.2.9 Preview.2"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-57606a" alt="License GPL-3.0-only"></a>
   <a href="#verified-environments"><img src="https://img.shields.io/badge/Minecraft-26.3-238636" alt="Minecraft 26.3"></a>
   <a href="#verified-environments"><img src="https://img.shields.io/badge/Horizon-f1bb66f-8250df" alt="Horizon f1bb66f"></a>
@@ -17,9 +17,9 @@
 ## Version and status
 
 > [!NOTE]
-> **Horizon CSL 0.2.9 Preview** · `READY WITH LIMITATIONS`
+> **Horizon CSL 0.2.9 Preview.2** · `READY WITH LIMITATIONS`
 >
-> Targets Minecraft Java 26.3 and Horizon `f1bb66f` (Native API 0.2). This Preview is available as a local test package while the full port is in development.
+> Targets Minecraft Java 26.3 and Horizon `f1bb66f` (Native API 0.2). This is a public preview while the full port is in development.
 
 Horizon CSL is an independent client mod based on Java CustomSkinLoader v15.1. It loads player skins, capes, separate Elytra textures, and player head textures, and works with verified CSL configurations and skin-server interfaces.
 
@@ -27,7 +27,7 @@ Horizon CSL is an independent client mod based on Java CustomSkinLoader v15.1. I
 
 | Feature | Implementation | Verification |
 | --- | --- | --- |
-| Player skins and capes | Supported PNG layouts, models, UV texture coordinates, and bounded `.mcmeta` animation frame sheets | This Preview retested skins and static capes in game. Prior evidence covers animation playback and fallback |
+| Player skins and capes | Supported PNG layouts, models, UV texture coordinates, and bounded `.mcmeta` animation frame sheets | This preview covers automated regression and pixel comparisons. In-game verification is deferred |
 | Separate Elytra textures | Elytra loads, caches, and falls back separately from skins and capes | Prior in-game evidence on both platforms with the pinned Horizon build |
 | Player heads | Block and item Profile handling, including the legacy Authlib U+0020 single-space name | Prior block evidence. Item acceptance covers the isolated sender with the component 72 fix |
 | Profiles and signatures | Profile retrieval and checks for texture properties, signatures, UUIDs, and per-slot sources | Regression tests passed on both platforms. Public Secure Profile player rosters remain unverified |
@@ -39,8 +39,8 @@ Horizon CSL is an independent client mod based on Java CustomSkinLoader v15.1. I
 
 | Environment | Build verification | In-game check in this Preview |
 | --- | --- | --- |
-| Windows x64 | SDK, HMOD, and Native passed | Local skin and static cape using RTX 5070 Ti hardware Vulkan |
-| Linux x86_64 (WSL) | SDK, HMOD, and Native passed | Local skin and static cape using WSLg llvmpipe software Vulkan |
+| Windows x64 | SDK, HMOD, and Native passed | Deferred for this preview |
+| Linux x86_64 (WSL) | SDK, HMOD, and Native passed | Deferred for this preview |
 | Linux hardware Vulkan and native macOS | No acceptance result for these environments | Unverified |
 | NCLR and other Horizon-compatible launchers | Only the documented build checks apply | Actual loading and full compatibility remain unverified |
 
@@ -48,14 +48,14 @@ Fabric, Forge, and NeoForge are loaders for Java CustomSkinLoader. This mod requ
 
 ## Installation and downloads
 
-Download Horizon CSL 0.2.9 Preview.1 from the [GitHub Pre-release](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.2.9-preview.1).
+Download Horizon CSL 0.2.9 Preview.2 from the [GitHub Pre-release](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.2.9-preview.2).
 
 | File | Purpose |
 | --- | --- |
-| [Horizon-CSL-0.2.9-Preview.hmod](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/Horizon-CSL-0.2.9-Preview.hmod) | Mod package for the Horizon Launcher |
-| [Horizon-CSL-0.2.9-Preview-source.zip](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/Horizon-CSL-0.2.9-Preview-source.zip) | Archived source for this build |
-| [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/SHA256SUMS.txt) | SHA-256 checksum manifest |
-| [RELEASE_NOTES.md](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/RELEASE_NOTES.md) | Release notes |
+| [Horizon-CSL-0.2.9-Preview.2.hmod](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/Horizon-CSL-0.2.9-Preview.2.hmod) | Mod package for the Horizon Launcher |
+| [Horizon-CSL-0.2.9-Preview.2-source.zip](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/Horizon-CSL-0.2.9-Preview.2-source.zip) | Archived source for this build |
+| [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/SHA256SUMS.txt) | SHA-256 checksum manifest |
+| [RELEASE_NOTES.md](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/RELEASE_NOTES.md) | Release notes |
 
 1. Use the official Horizon Launcher to prepare Minecraft Java 26.3 and pinned Horizon build `f1bb66f353cf67f2aa4665293fc75c8d91186fc7`.
 2. Open **Mods** in a test instance and import and enable the `.hmod`. Verify its source, approve native code when the Launcher prompts, and run **Native Build**.
@@ -130,7 +130,7 @@ Use Rust `1.99.1`, the supplied `Cargo.lock`, and the pinned Horizon SDK. Build 
 | `cargo fmt --check` | Baseline formatting differences | Baseline formatting differences |
 | Clippy | Completed with warnings | Completed with warnings |
 
-Lib and Workspace ran the same 210 Rust cases. All **77** unpacked HMOD files from the two builds matched byte for byte. The original Preview delivery reverified **1,782** historical manifest entries and **114** delivery hashes. Both platforms displayed the test skin and static cape in a local world in this Preview. [Test report](docs/test-report.md)
+Windows and Linux each passed the same 219 Rust cases and 16 tool tests. GPU and in-game verification are deferred. [Test scope](docs/test-report.md)
 
 ## Development and contributions
 

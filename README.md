@@ -3,7 +3,7 @@
 <p align="center"><strong>Horizon 上的 Rust 原生皮肤加载器，兼容 CustomSkinLoader 的核心功能。</strong></p>
 
 <p align="center">
-  <a href="#版本与状态"><img src="https://img.shields.io/badge/Version-0.2.9%20Preview-2f6feb" alt="Version 0.2.9 Preview"></a>
+  <a href="#版本与状态"><img src="https://img.shields.io/badge/Version-0.2.9%20Preview.2-2f6feb" alt="Version 0.2.9 Preview.2"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-57606a" alt="License GPL-3.0-only"></a>
   <a href="#适用环境"><img src="https://img.shields.io/badge/Minecraft-26.3-238636" alt="Minecraft 26.3"></a>
   <a href="#适用环境"><img src="https://img.shields.io/badge/Horizon-f1bb66f-8250df" alt="Horizon f1bb66f"></a>
@@ -17,9 +17,9 @@
 ## 版本与状态
 
 > [!NOTE]
-> **Horizon CSL 0.2.9 Preview** · `READY WITH LIMITATIONS`
+> **Horizon CSL 0.2.9 Preview.2** · `READY WITH LIMITATIONS`
 >
-> 适用于 Minecraft Java 26.3 与 Horizon `f1bb66f`（Native API 0.2）。当前为本地交付的预览测试包，完整移植仍在推进。
+> 适用于 Minecraft Java 26.3 与 Horizon `f1bb66f`（Native API 0.2）。当前为公开预览版本，完整移植仍在推进。
 
 Horizon CSL 是独立的客户端模组，以 Java CustomSkinLoader v15.1 为参考，加载玩家皮肤、披风、独立 Elytra 翼纹理及玩家头颅纹理，并兼容已验证的 CSL 配置和皮肤站接口。
 
@@ -27,7 +27,7 @@ Horizon CSL 是独立的客户端模组，以 Java CustomSkinLoader v15.1 为参
 
 | 功能 | 实现情况 | 验证范围 |
 | --- | --- | --- |
-| 玩家皮肤、披风 | 支持已验收的 PNG 布局、模型和 UV（纹理坐标），支持受限的 `.mcmeta` 动画帧表 | 本轮实机复验皮肤和静态披风。动画播放与回退有既有实机证据 |
+| 玩家皮肤、披风 | 支持已验收的 PNG 布局、模型和 UV（纹理坐标），支持受限的 `.mcmeta` 动画帧表 | 本轮完成算法回归与像素对照。实机验收延期 |
 | 独立 Elytra 翼纹理 | 与皮肤、披风分槽加载、缓存和回退 | 固定 Horizon 的既有双平台实机证据 |
 | 玩家头颅 | 处理方块和物品的 Profile，兼容旧 Authlib 的 U+0020 单空格名称 | 方块有既有实机证据。物品通过范围限于含组件 72 修复的专项发送端 |
 | Profile 与签名 | 获取资料并验证纹理属性、签名、UUID 和每个纹理槽的来源 | 两端回归通过。公网 Secure Profile 玩家名册尚未验收 |
@@ -39,8 +39,8 @@ Horizon CSL 是独立的客户端模组，以 Java CustomSkinLoader v15.1 为参
 
 | 环境 | 构建验证 | 本轮实机 |
 | --- | --- | --- |
-| Windows x64 | SDK、HMOD、Native 通过 | RTX 5070 Ti 硬件 Vulkan，本地皮肤和静态披风 |
-| Linux x86_64（WSL） | SDK、HMOD、Native 通过 | WSLg llvmpipe 软件 Vulkan，本地皮肤和静态披风 |
+| Windows x64 | SDK、HMOD、Native 通过 | 本轮延期 |
+| Linux x86_64（WSL） | SDK、HMOD、Native 通过 | 本轮延期 |
 | Linux 硬件 Vulkan、macOS 原生 | 本轮无相应平台验收 | 尚未验证 |
 | NCLR 与其他 Horizon 兼容启动器 | 仅有已记录的特定构建检查 | 实际加载及完整兼容范围尚未验收 |
 
@@ -48,14 +48,14 @@ Fabric、Forge 和 NeoForge 属于 Java CustomSkinLoader 的加载环境。安�
 
 ## 安装与下载
 
-在 [GitHub Pre-release](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.2.9-preview.1) 下载 Horizon CSL 0.2.9 Preview.1。
+在 [GitHub Pre-release](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.2.9-preview.2) 下载 Horizon CSL 0.2.9 Preview.2。
 
 | 文件 | 用途 |
 | --- | --- |
-| [Horizon-CSL-0.2.9-Preview.hmod](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/Horizon-CSL-0.2.9-Preview.hmod) | 导入 Horizon Launcher 的模组包 |
-| [Horizon-CSL-0.2.9-Preview-source.zip](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/Horizon-CSL-0.2.9-Preview-source.zip) | 与本次构建对应的封存源码 |
-| [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/SHA256SUMS.txt) | SHA-256 校验清单 |
-| [RELEASE_NOTES.md](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.1/RELEASE_NOTES.md) | 发布说明 |
+| [Horizon-CSL-0.2.9-Preview.2.hmod](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/Horizon-CSL-0.2.9-Preview.2.hmod) | 导入 Horizon Launcher 的模组包 |
+| [Horizon-CSL-0.2.9-Preview.2-source.zip](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/Horizon-CSL-0.2.9-Preview.2-source.zip) | 与本次构建对应的封存源码 |
+| [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/SHA256SUMS.txt) | SHA-256 校验清单 |
+| [RELEASE_NOTES.md](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/RELEASE_NOTES.md) | 发布说明 |
 
 1. 在 Horizon 官方 Launcher 中准备 Minecraft Java 26.3 与固定 Horizon 构建 `f1bb66f353cf67f2aa4665293fc75c8d91186fc7`。
 2. 在测试实例的 **Mods** 页面导入并启用 `.hmod`。确认来源后按 Launcher 提示信任原生代码，执行 **Native Build**。
@@ -130,7 +130,7 @@ HTTP 缓存位于 `caches/horizon-csl/`。GET 可按策略重验证缓存，POST
 | `cargo fmt --check` | 有基线格式差异 | 有基线格式差异 |
 | Clippy | 完成，有警告 | 完成，有警告 |
 
-lib 与 Workspace 跑的是同一组 210 项 Rust 测试。双端 HMOD 解包后的 **77 项**内容逐字节一致。原 Preview 交付已复算 **1,782 项**历史清单记录和 **114 项**交付摘要。两端本轮实机均在本地世界显示了测试皮肤和静态披风。 [测试报告](docs/test-report.md)
+Windows 和 Linux 分别通过同一组 219 项 Rust 用例以及 16 项工具测试。GPU 实机验收延期。 [测试范围](docs/test-report.md)
 
 ## 开发与贡献
 

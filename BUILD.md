@@ -1,4 +1,4 @@
-# Horizon CSL 0.2.9 Preview 构建说明
+# Horizon CSL 0.2.9 Preview.2 构建说明
 
 ## 前置条件
 

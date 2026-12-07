@@ -1,4 +1,4 @@
-# Horizon CSL 0.2.9 Preview 已知限制
+# Horizon CSL 0.2.9 Preview.2 已知限制
 
 ## 正式发行阻断
 
