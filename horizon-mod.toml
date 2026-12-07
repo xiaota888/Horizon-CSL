@@ -1,6 +1,6 @@
 id = "horizon_csl"
 name = "Horizon CSL"
-version = "0.2.9"
+version = "0.3.0"
 description = "CSL 配置与皮肤加载的原生 Rust 移植，开发预览版"
 authors = ["xiaota"]
 license = "GPL-3.0-only"

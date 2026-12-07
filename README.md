@@ -3,7 +3,7 @@
 <p align="center"><strong>Horizon 上的 Rust 原生皮肤加载器，兼容 CustomSkinLoader 的核心功能。</strong></p>
 
 <p align="center">
-  <a href="#版本与状态"><img src="https://img.shields.io/badge/Version-0.2.9%20Preview.2-2f6feb" alt="Version 0.2.9 Preview.2"></a>
+  <a href="#版本与状态"><img src="https://img.shields.io/badge/Version-0.3.0%20development-2f6feb" alt="Version 0.3.0 development"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-57606a" alt="License GPL-3.0-only"></a>
   <a href="#适用环境"><img src="https://img.shields.io/badge/Minecraft-26.3-238636" alt="Minecraft 26.3"></a>
   <a href="#适用环境"><img src="https://img.shields.io/badge/Horizon-f1bb66f-8250df" alt="Horizon f1bb66f"></a>
@@ -17,9 +17,9 @@
 ## 版本与状态
 
 > [!NOTE]
-> **Horizon CSL 0.2.9 Preview.2** · `READY WITH LIMITATIONS`
+> **Horizon CSL 0.3.0 开发版**
 >
-> 适用于 Minecraft Java 26.3 与 Horizon `f1bb66f`（Native API 0.2）。当前为公开预览版本，完整移植仍在推进。
+> 适用于 Minecraft Java 26.3 与 Horizon `f1bb66f`（Native API 0.2）。本分支从 0.2.9 Preview.2 建立。最新公开下载为 0.2.9 Preview.2。
 
 Horizon CSL 是独立的客户端模组，以 Java CustomSkinLoader v15.1 为参考，加载玩家皮肤、披风、独立 Elytra 翼纹理及玩家头颅纹理，并兼容已验证的 CSL 配置和皮肤站接口。
 
@@ -27,7 +27,7 @@ Horizon CSL 是独立的客户端模组，以 Java CustomSkinLoader v15.1 为参
 
 | 功能 | 实现情况 | 验证范围 |
 | --- | --- | --- |
-| 玩家皮肤、披风 | 支持已验收的 PNG 布局、模型和 UV（纹理坐标），支持受限的 `.mcmeta` 动画帧表 | 本轮完成算法回归与像素对照。实机验收延期 |
+| 玩家皮肤、披风 | 支持已验收的 PNG 布局、模型和 UV（纹理坐标），支持受限的 `.mcmeta` 动画帧表 | Preview.2 的算法回归与像素对照已验收。0.3.0 的实机验收待安排 |
 | 独立 Elytra 翼纹理 | 与皮肤、披风分槽加载、缓存和回退 | 固定 Horizon 的既有双平台实机证据 |
 | 玩家头颅 | 处理方块和物品的 Profile，兼容旧 Authlib 的 U+0020 单空格名称 | 方块有既有实机证据。物品通过范围限于含组件 72 修复的专项发送端 |
 | Profile 与签名 | 获取资料并验证纹理属性、签名、UUID 和每个纹理槽的来源 | 两端回归通过。公网 Secure Profile 玩家名册尚未验收 |
@@ -37,7 +37,7 @@ Horizon CSL 是独立的客户端模组，以 Java CustomSkinLoader v15.1 为参
 
 ## 适用环境
 
-| 环境 | 构建验证 | 本轮实机 |
+| 环境 | Preview.2 构建验证 | Preview.2 实机 |
 | --- | --- | --- |
 | Windows x64 | SDK、HMOD、Native 通过 | 本轮延期 |
 | Linux x86_64（WSL） | SDK、HMOD、Native 通过 | 本轮延期 |
@@ -130,7 +130,7 @@ HTTP 缓存位于 `caches/horizon-csl/`。GET 可按策略重验证缓存，POST
 | `cargo fmt --check` | 有基线格式差异 | 有基线格式差异 |
 | Clippy | 完成，有警告 | 完成，有警告 |
 
-Windows 和 Linux 分别通过同一组 219 项 Rust 用例以及 16 项工具测试。GPU 实机验收延期。 [测试范围](docs/test-report.md)
+0.3.0 开发基线沿用 Preview.2 的 219 项 Rust 用例和 16 项工具测试。GPU 实机验收延期。 [测试范围](docs/test-report.md)
 
 ## 开发与贡献
 

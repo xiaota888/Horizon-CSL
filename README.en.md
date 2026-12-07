@@ -3,7 +3,7 @@
 <p align="center"><strong>A native Rust skin loader for Horizon, based on the core behavior of CustomSkinLoader.</strong></p>
 
 <p align="center">
-  <a href="#version-and-status"><img src="https://img.shields.io/badge/Version-0.2.9%20Preview.2-2f6feb" alt="Version 0.2.9 Preview.2"></a>
+  <a href="#version-and-status"><img src="https://img.shields.io/badge/Version-0.3.0%20development-2f6feb" alt="Version 0.3.0 development"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-57606a" alt="License GPL-3.0-only"></a>
   <a href="#verified-environments"><img src="https://img.shields.io/badge/Minecraft-26.3-238636" alt="Minecraft 26.3"></a>
   <a href="#verified-environments"><img src="https://img.shields.io/badge/Horizon-f1bb66f-8250df" alt="Horizon f1bb66f"></a>
@@ -17,9 +17,9 @@
 ## Version and status
 
 > [!NOTE]
-> **Horizon CSL 0.2.9 Preview.2** · `READY WITH LIMITATIONS`
+> **Horizon CSL 0.3.0 development**
 >
-> Targets Minecraft Java 26.3 and Horizon `f1bb66f` (Native API 0.2). This is a public preview while the full port is in development.
+> Targets Minecraft Java 26.3 and Horizon `f1bb66f` (Native API 0.2). This branch starts from 0.2.9 Preview.2, the latest public download.
 
 Horizon CSL is an independent client mod based on Java CustomSkinLoader v15.1. It loads player skins, capes, separate Elytra textures, and player head textures, and works with verified CSL configurations and skin-server interfaces.
 
@@ -27,7 +27,7 @@ Horizon CSL is an independent client mod based on Java CustomSkinLoader v15.1. I
 
 | Feature | Implementation | Verification |
 | --- | --- | --- |
-| Player skins and capes | Supported PNG layouts, models, UV texture coordinates, and bounded `.mcmeta` animation frame sheets | This preview covers automated regression and pixel comparisons. In-game verification is deferred |
+| Player skins and capes | Supported PNG layouts, models, UV texture coordinates, and bounded `.mcmeta` animation frame sheets | Preview.2 covers automated regression and pixel comparisons. In-game verification for 0.3.0 is pending |
 | Separate Elytra textures | Elytra loads, caches, and falls back separately from skins and capes | Prior in-game evidence on both platforms with the pinned Horizon build |
 | Player heads | Block and item Profile handling, including the legacy Authlib U+0020 single-space name | Prior block evidence. Item acceptance covers the isolated sender with the component 72 fix |
 | Profiles and signatures | Profile retrieval and checks for texture properties, signatures, UUIDs, and per-slot sources | Regression tests passed on both platforms. Public Secure Profile player rosters remain unverified |
@@ -37,7 +37,7 @@ Horizon CSL is an independent client mod based on Java CustomSkinLoader v15.1. I
 
 ## Verified environments
 
-| Environment | Build verification | In-game check in this Preview |
+| Environment | Preview.2 build verification | Preview.2 in-game check |
 | --- | --- | --- |
 | Windows x64 | SDK, HMOD, and Native passed | Deferred for this preview |
 | Linux x86_64 (WSL) | SDK, HMOD, and Native passed | Deferred for this preview |
@@ -130,7 +130,7 @@ Use Rust `1.99.1`, the supplied `Cargo.lock`, and the pinned Horizon SDK. Build 
 | `cargo fmt --check` | Baseline formatting differences | Baseline formatting differences |
 | Clippy | Completed with warnings | Completed with warnings |
 
-Windows and Linux each passed the same 219 Rust cases and 16 tool tests. GPU and in-game verification are deferred. [Test scope](docs/test-report.md)
+The 0.3.0 development baseline carries forward the 219 Rust cases and 16 tool tests from Preview.2. GPU and in-game verification are deferred. [Test scope](docs/test-report.md)
 
 ## Development and contributions
 

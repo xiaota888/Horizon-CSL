@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.3.0 开发中
+
+从 0.2.9 Preview.2 建立开发基线。
+
 ## 0.2.9 Preview.2
 
 独立 Java Worker 夹具及声明式迁移、本地 Java ProfileCache 导出、配置 BOM 兼容、静态披风尺寸与翼合成修复。 [完整发布说明](PREVIEW_RELEASE_NOTES.md)
