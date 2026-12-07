@@ -335,3 +335,36 @@ fn compat10_unwritable_directory_reports_source_and_keeps_valid_config_on_reload
         b"do not overwrite"
     );
 }
+
+#[test]
+fn post_preview_java_utf8_bom_config_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("CustomSkinLoader.json");
+    let bytes = "\u{feff}{\"loadlist\":[{\"name\":\"LocalSkin\",\"model\":\"slim\"}],\"cacheExpiry\":55,\"customOption\":true}";
+    std::fs::write(&path, bytes).unwrap();
+    let store = ConfigStore::open(dir.path()).unwrap();
+    assert_eq!(store.current().cache_expiry, 55);
+    assert_eq!(store.current().loadlist[0].text("model"), Some("slim"));
+    assert_eq!(store.current().unknown["customOption"], json!(true));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
+    store.save().unwrap();
+    let next = ConfigStore::open(dir.path()).unwrap();
+    assert_eq!(next.current().cache_expiry, 55);
+    assert_eq!(next.current().loadlist[0].text("model"), Some("slim"));
+    assert_eq!(next.current().unknown["customOption"], json!(true));
+}
+
+#[test]
+fn post_preview_java_utf8_bom_extra_list_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = ConfigStore::open(dir.path()).unwrap();
+    let source = dir.path().join("ExtraList/bom.json");
+    let text = "\u{feff}{\"name\":\"BOM fixture\",\"type\":\"Legacy\",\"skin\":\"LocalSkin/{USERNAME}.png\",\"model\":\"slim\"}";
+    std::fs::write(&source, text).unwrap();
+    store.import_directory().unwrap();
+    assert_eq!(store.current().loadlist[0].name, "BOM fixture");
+    assert_eq!(store.current().loadlist[0].text("model"), Some("slim"));
+    assert_eq!(std::fs::read(source.with_extension("json.imported")).unwrap(), text.as_bytes());
+    assert_eq!(ConfigStore::open(dir.path()).unwrap().current().loadlist[0].name, "BOM fixture");
+}
+

@@ -77,3 +77,23 @@ fn descriptors_reject_version_pointer_paths_and_unknown_fields() {
         assert!(extensions::Descriptor::from_bytes(bad.as_bytes()).is_err(),"{bad}");
     }
 }
+
+#[test]
+fn post_preview_exported_java_archive_descriptor_uses_production_registry() {
+    let bytes = include_bytes!("fixtures/java-archive-provider.json");
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("ProviderPlugins")).unwrap();
+    fs::write(root.join("ProviderPlugins/fixture.json"), bytes).unwrap();
+    let cfg = Config::parse(r#"{"loadlist":[{"name":"Fixture","type":"provider:fixture","root":"https://example.org/"}]}"#).unwrap();
+    let registry = extensions::Registry::load(root, &cfg);
+    let descriptor = registry.get(&cfg.loadlist[0]).unwrap();
+    assert_eq!(descriptor.endpoint("https://example.org/", "Alice").unwrap(), "https://example.org/public/Alice.json");
+    let parsed = descriptor.parse(&serde_json::json!({"render":{"skin":"https://example.org/skin.png","model":"slim"}})).unwrap();
+    assert_eq!(parsed.skin.as_deref(), Some("https://example.org/skin.png"));
+    assert_eq!(parsed.model, Model::Slim);
+    assert!(registry.fingerprint(&cfg.loadlist[0]).is_some());
+    fs::remove_file(root.join("ProviderPlugins/fixture.json")).unwrap();
+    let retired = extensions::Registry::load(root, &cfg);
+    assert!(retired.fingerprint(&cfg.loadlist[0]).is_none());
+}

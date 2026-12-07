@@ -9,6 +9,48 @@ fn patterned(width: u32, height: u32) -> RgbaImage {
     })
 }
 
+#[test]
+fn second_phase_static_cape_independent_axes_and_subpixel_uv() {
+    use crate::horizon::pack_wings;
+    let wings = RgbaImage::from_fn(64, 32, |x, y| Rgba([x as u8, y as u8, 91, 255]));
+    let wing_png = png(&wings);
+    let wing_bytes = pack_wings::pack_wing_bytes(&pack_wings::decode_pack_wings_for_composite(&wing_png).unwrap());
+    evidence("second-phase-wings.png", &wing_png);
+    for (width, height) in [(200, 100), (192, 112)] {
+        let raw = patterned(width, height);
+        let bytes = png(&raw);
+        let make = |bytes: &[u8]| {
+            Textures::default()
+                .prepare(bytes, 1, true, None, &AtomicBool::new(false))
+                .unwrap()
+                .0
+        };
+        let staged = make(&bytes).hd.unwrap();
+        assert_eq!((staged.width, staged.height), (width, height));
+        assert_eq!(&staged.rgba, raw.as_raw());
+        let name = format!("second-phase-{width}x{height}");
+        evidence(&format!("{name}.png"), &bytes);
+        evidence(&format!("{name}.rgba"), &staged.rgba);
+
+        let plain = RgbaImage::from_fn(width, height, |x, y| {
+            if x < 22 * width / 64 && y < 17 * height / 32 {
+                Rgba([x as u8, y as u8, 57, 197])
+            } else {
+                Rgba([0; 4])
+            }
+        });
+        let plain_png = png(&plain);
+        let cape = make(&plain_png);
+        assert!(!cape.elytra_pixels);
+        let (cw, ch, composite) = pack_wings::compose_fractional(
+            &cape.hd.unwrap().rgba, (width, height), &wing_bytes,
+        ).unwrap();
+        assert_eq!((cw, ch), (width, height));
+        evidence(&format!("{name}-plain.png"), &plain_png);
+        evidence(&format!("{name}-pack.rgba"), &composite);
+    }
+}
+
 fn png(image: &RgbaImage) -> Vec<u8> {
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, image::ImageFormat::Png).unwrap();
@@ -191,3 +233,55 @@ fn stage2_valid_cape_metadata_controls_upload_frames_and_playback() {
         }
     }
 }
+
+#[test]
+fn post_preview_fractional_static_cape_preserves_original_pixels() {
+    for (w, h) in [(224, 112), (288, 144)] {
+        let original = patterned(w, h);
+        let bytes = png(&original);
+        let (cape, _) = Textures::default()
+            .prepare(&bytes, 1, true, None, &AtomicBool::new(false))
+            .unwrap();
+        let hd = cape.hd.as_ref().expect("original static cape");
+        assert_eq!((hd.width, hd.height), (w, h));
+        assert_eq!(hd.rgba.as_slice(), original.as_raw());
+        evidence(&format!("post-preview-{w}x{h}.png"), &bytes);
+        evidence(&format!("post-preview-{w}x{h}.rgba"), &hd.rgba);
+    }
+}
+
+#[test]
+fn post_preview_fractional_plain_cape_pack_and_large_fallback() {
+    use crate::horizon::pack_wings;
+    let wings = RgbaImage::from_fn(64, 32, |x, y| Rgba([x as u8, y as u8, 55, 255]));
+    evidence("post-preview-pack.png", &png(&wings));
+    for (w, h) in [(224, 112), (288, 144)] {
+        let mut original = RgbaImage::new(w, h);
+        original.put_pixel(3, 4, Rgba([12, 34, 56, 200]));
+        original.put_pixel(22 * w / 64 - 1, 17 * h / 32 - 1, Rgba([88, 99, 66, 255]));
+        let bytes = png(&original);
+        let (cape, _) = Textures::default()
+            .prepare(&bytes, 1, true, None, &AtomicBool::new(false))
+            .unwrap();
+        assert!(!cape.elytra_pixels);
+        let hd = cape.hd.unwrap();
+        let (cw, ch, composite) = pack_wings::compose_fractional(
+            &hd.rgba, (w, h), &pack_wings::pack_wing_bytes(&wings)
+        ).expect("fractional pack composition");
+        assert_eq!((cw, ch), (w, h));
+        evidence(&format!("post-preview-plain-{w}x{h}.png"), &bytes);
+        evidence(&format!("post-preview-plain-{w}x{h}-pack.rgba"), &composite);
+    }
+    // The newly supported fractional Cape above the atlas maximum must retain
+    // the compatible fallback, while the compositor never allocates that size.
+    let large = RgbaImage::from_pixel(2080, 1040, Rgba([18, 45, 66, 255]));
+    let (texture, _) = Textures::default()
+        .prepare(&png(&large), 1, true, None, &AtomicBool::new(false))
+        .unwrap();
+    assert!(texture.hd.is_none());
+    assert_eq!(texture.rgba.len(), 64 * 64 * 4);
+    assert_eq!(&texture.rgba[..4], &[18, 45, 66, 255]);
+    assert!(pack_wings::compose_fractional(large.as_raw(), large.dimensions(),
+        &pack_wings::pack_wing_bytes(&wings)).is_none());
+}
+

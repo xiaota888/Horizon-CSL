@@ -594,7 +594,7 @@ fn stage4_cape_160x80_server_cache_and_revocation_preserve_slot_boundaries() {
 
     for (slot, dimensions) in [
         ("skin", (160, 80)), ("elytra", (160, 80)),
-        ("cape", (160, 79)), ("cape", (160, 81)), ("cape", (161, 80)), ("cape", (224, 112)),
+        ("cape", (160, 79)), ("cape", (160, 81)), ("cape", (161, 80)), ("cape", (225, 112)), ("elytra", (224, 112)),
     ] {
         let bytes = encode(&RgbaImage::new(dimensions.0, dimensions.1));
         std::fs::write(root.path().join("candidate.png"), bytes).unwrap();
@@ -604,5 +604,18 @@ fn stage4_cape_160x80_server_cache_and_revocation_preserve_slot_boundaries() {
                     "{slot} {dimensions:?} must not gain a drawable texture");
         }
     }
+    // 224×112 was historically outside the whitelist. Its newly supported
+    // cape-only path must preserve every pixel rather than merely pass decoding.
+    let original = RgbaImage::from_fn(224, 112, |x, y| {
+        Rgba([x as u8, y as u8, (x ^ y) as u8, 255])
+    });
+    std::fs::write(root.path().join("candidate.png"), encode(&original)).unwrap();
+    let config = Config::parse(r#"{"loadlist":[{"type":"Legacy","cape":"candidate.png"}]}"#).unwrap();
+    let found = ready(&mut open(), &config, &identity);
+    let cape = found.cape.as_ref().unwrap();
+    let hd = cape.hd.as_ref().unwrap();
+    assert_eq!((hd.width, hd.height), (224, 112));
+    assert_eq!(hd.rgba.as_slice(), original.as_raw());
+    assert!(found.skin.as_ref().is_none() && found.elytra.as_ref().is_none());
     println!("160×80 server response and restart, followed by independent slot revocation and local Cape recovery: {requests:?}");
 }

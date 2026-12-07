@@ -41,12 +41,15 @@ fn pack_sprites(
         match source
             .read_limited(asset, 8 * 1024 * 1024)
             .map_err(|e| e.to_string())
-            .and_then(|png| pack_wings::decode_pack_wings(&png).map_err(|e| e.to_string()))
+            .and_then(|png| pack_wings::decode_pack_wings_for_composite(&png).map_err(|e| e.to_string()))
         {
-            Ok(image) => {
+            Ok(mut image) => {
                 composite_source = pack_wings::pack_wing_bytes(&image);
-                if legacy && let Ok(png) = pack_wings::encode(image) {
-                    sprites.insert(pack_wings::LEGACY_SPRITE_ASSET.into(), Resource::bytes(png));
+                if legacy {
+                    pack_wings::mask_legacy_wings(&mut image);
+                    if let Ok(png) = pack_wings::encode(image) {
+                        sprites.insert(pack_wings::LEGACY_SPRITE_ASSET.into(), Resource::bytes(png));
+                    }
                 }
             }
             Err(error) => horizon_csl::note_invalid_pack_wings(&error),

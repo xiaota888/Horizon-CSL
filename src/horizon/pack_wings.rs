@@ -36,6 +36,21 @@ pub fn prepare_legacy(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 pub fn decode_pack_wings(bytes: &[u8]) -> Result<image::RgbaImage> {
+    let mut image = decode_pack_wings_for_composite(bytes)?;
+    mask_legacy_wings(&mut image);
+    Ok(image)
+}
+
+pub fn mask_legacy_wings(image: &mut image::RgbaImage) {
+    let (width, height) = image.dimensions();
+    for (x, y, pixel) in image.enumerate_pixels_mut() {
+        if !texture::in_elytra_uv(width, height, x, y) {
+            *pixel = image::Rgba([0; 4]);
+        }
+    }
+}
+
+pub fn decode_pack_wings_for_composite(bytes: &[u8]) -> Result<image::RgbaImage> {
     let dim = bytes
         .get(16..24)
         .ok_or_else(|| Error::Invalid("翼纹理没有 PNG 尺寸".into()))?;
@@ -51,13 +66,7 @@ pub fn decode_pack_wings(bytes: &[u8]) -> Result<image::RgbaImage> {
             "资源包翼纹理要求 64×32 的整数轴比例和至多 1024 像素边长".into(),
         ));
     }
-    let mut image = texture::decode(bytes)?;
-    for (x, y, pixel) in image.enumerate_pixels_mut() {
-        if !texture::in_elytra_uv(width, height, x, y) {
-            *pixel = image::Rgba([0; 4]);
-        }
-    }
-    Ok(image)
+    texture::decode(bytes)
 }
 
 pub fn pack_wing_bytes(image: &image::RgbaImage) -> Vec<u8> {
@@ -99,7 +108,8 @@ pub fn compose_fractional(
     let ww = u32::from_le_bytes(wings.get(..4)?.try_into().ok()?);
     let wh = u32::from_le_bytes(wings.get(4..8)?.try_into().ok()?);
     let wings = &wings[8..];
-    if !(valid_dimensions(cw, ch) || texture::java_static_cape_layout(cape_size))
+    if cw.max(ch) > super::hd_atlas::MAX_TEXTURE_SIDE
+        || !(valid_dimensions(cw, ch) || texture::java_static_cape_layout(cape_size))
         || !valid_dimensions(ww, wh)
         || cape.len() != (cw * ch * 4) as usize
         || wings.len() != (ww * wh * 4) as usize
@@ -114,18 +124,17 @@ pub fn compose_fractional(
     let (cx, cy) = (axis(cw, w), axis(ch, h));
     let (wx, wy) = (axis(ww, w), axis(wh, h));
     let mut rgba = vec![0; (w * h * 4) as usize];
-    for y in 0..(22 * h / 32) {
-        for x in 0..(46 * w / 64) {
-            let source = if x < 22 * w / 64 && y < 17 * h / 32 {
-                Some((cape, cw, ch, cx[x as usize], cy[y as usize]))
-            } else if texture::in_elytra_uv(w, h, x, y) {
-                Some((wings, ww, wh, wx[x as usize], wy[y as usize]))
+    for y in 0..(22 * h).div_ceil(32) {
+        for x in 0..(46 * w).div_ceil(64) {
+            let source = if texture::in_elytra_uv(w, h, x, y) {
+                let (sx, sy) = (wx[x as usize], wy[y as usize]);
+                ((22 * ww / 64..46 * ww / 64).contains(&sx) && sy < 22 * wh / 32)
+                    .then_some((wings, ww, sx, sy))
             } else {
-                None
+                let (sx, sy) = (cx[x as usize], cy[y as usize]);
+                (sx < 22 * cw / 64 && sy < 17 * ch / 32).then_some((cape, cw, sx, sy))
             };
-            if let Some((pixels, width, height, sx, sy)) = source
-                && sx < width && sy < height
-            {
+            if let Some((pixels, width, sx, sy)) = source {
                 let from = ((sy * width + sx) * 4) as usize;
                 let to = ((y * w + x) * 4) as usize;
                 rgba[to..to + 4].copy_from_slice(&pixels[from..from + 4]);

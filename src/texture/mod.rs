@@ -128,9 +128,13 @@ pub fn cape(image: RgbaImage) -> Result<RgbaImage> {
     }
 }
 
-/// Java 像素对照已验证的两种分数倍静态披风尺寸。
+/// 静态披风允许 2:1 的细分尺寸，以及原宽度对齐的独立高度。
 pub(crate) fn java_static_cape_layout(size: (u32, u32)) -> bool {
-    matches!(size, (96, 48) | (160, 80))
+    let (width, height) = size;
+    (64..=4096).contains(&width)
+        && (32..=4096).contains(&height)
+        && ((width % 8 == 0 && height == width / 2)
+            || (width % 64 == 0 && height % 16 == 0))
 }
 
 /// Horizon 原生 64×64 槽位及原生 3D 皮肤外层使用的回退像素。
