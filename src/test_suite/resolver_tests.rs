@@ -2,6 +2,32 @@ use super::tempfile;
 use crate::horizon::state::LoadResult;
 
 #[test]
+fn second_phase_legacy_java_default_model_is_explicit_and_round_trips() {
+    use crate::profile::{Model, Profile, resolver::Resolver};
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    let dir = tempfile::tempdir().unwrap();
+    image::RgbaImage::new(64, 64).save(dir.path().join("skin.png")).unwrap();
+    for (suffix, model) in [
+        ("", Model::Auto),
+        (r#","model":null"#, Model::Auto),
+        (r#","horizonJavaLegacyModel":true"#, Model::Classic),
+        (r#","horizonJavaLegacyModel":true,"model":null"#, Model::Classic),
+        (r#","horizonJavaLegacyModel":true,"model":"auto""#, Model::Auto),
+        (r#","horizonJavaLegacyModel":true,"model":"slim""#, Model::Slim),
+    ] {
+        let json = format!(r#"{{"loadlist":[{{"type":"Legacy","skin":"skin.png"{suffix}}}]}}"#);
+        let config = crate::config::Config::parse(&json).unwrap();
+        let persisted = serde_json::to_string(&config).unwrap();
+        let mut resolver = Resolver::new(dir.path().into(), Arc::new(AtomicBool::new(false))).unwrap();
+        let resolved = resolver.resolve(&crate::config::Config::parse(&persisted).unwrap(), "Alice", 42,
+            &Profile::default()).unwrap();
+        assert_eq!(resolved.skin.as_deref(), Some("skin.png"));
+        assert_eq!(resolved.model, model);
+    }
+}
+
+#[test]
 fn stage1_default_provider_endpoints_keep_java_paths_queries_and_formats() {
     use serde_json::json;
     let cases = [

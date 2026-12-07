@@ -1135,6 +1135,17 @@ impl Resolver {
             }
         }
     }
+    /// Serialize an explicit Java ProfileCache export without replacing an existing cache file.
+    pub fn export_java_local_profile(
+        &self,
+        config: &Config,
+        name: &str,
+        id: u128,
+        profile: &Profile,
+    ) -> Result<Vec<u8>> {
+        java_cache::export_local(&self.root, config, name, id, profile)
+    }
+
     fn legacy_profile(
         &self,
         source: &Source,
@@ -1167,9 +1178,14 @@ impl Resolver {
                 }
             }
         }
+        let default_model = if source.options.get("horizonJavaLegacyModel") == Some(&Value::Bool(true)) {
+            "default"
+        } else {
+            "auto"
+        };
         result.profile.model = match source
             .text("model")
-            .unwrap_or("auto")
+            .unwrap_or(default_model)
             .to_ascii_lowercase()
             .as_str()
         {

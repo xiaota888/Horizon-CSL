@@ -30,6 +30,60 @@ struct JavaProfile {
     model: serde_json::Value,
 }
 
+pub(super) fn export_local(
+    root: &Path,
+    config: &Config,
+    name: &str,
+    id: u128,
+    profile: &Profile,
+) -> Result<Vec<u8>> {
+    if id == 0 || name.is_empty() || name.len() > 16
+        || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(Error::Invalid("Java ProfileCache 导出的玩家身份无效".into()));
+    }
+    let canonical_root = root.canonicalize()?;
+    let mut output = serde_json::Map::new();
+    for (kind, field, path) in [
+        ("skin", "skinUrl", &profile.skin),
+        ("cape", "capeUrl", &profile.cape),
+        ("elytra", "elytraUrl", &profile.elytra),
+    ] {
+        let Some(path) = path.as_deref().filter(|_| kind != "cape" || config.enable_cape) else {
+            continue;
+        };
+        let mut sources = config.loadlist.iter().filter(|source| {
+            source.enabled()
+                && source.api.eq_ignore_ascii_case("Legacy")
+                && source.text(kind).is_some_and(|template| {
+                    ["{USERNAME}", "{UUID}", "{STANDARD_UUID}"]
+                        .iter().any(|placeholder| template.contains(placeholder))
+                })
+                && matches_local_template(path, source, kind, name, id)
+        });
+        if sources.next().is_none() || sources.next().is_some() {
+            continue;
+        }
+        if root.join(path).canonicalize().is_ok_and(|file| {
+            file.starts_with(&canonical_root) && file.is_file()
+        }) {
+            output.insert(field.into(), serde_json::Value::String(format!("(LOCAL){path}")));
+        }
+    }
+    if output.is_empty() {
+        return Err(Error::Invalid("没有可导出的本地 Java ProfileCache 纹理".into()));
+    }
+    if output.contains_key("skinUrl") {
+        let model = match profile.model {
+            Model::Classic => "default",
+            Model::Slim => "slim",
+            Model::Auto => "auto",
+        };
+        output.insert("model".into(), serde_json::Value::String(model.into()));
+    }
+    Ok(serde_json::to_vec(&output)?)
+}
+
 pub(super) fn load(
     root: &Path,
     config: &Config,

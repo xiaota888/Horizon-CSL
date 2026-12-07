@@ -4,6 +4,39 @@ use crate::{horizon::state::LoadResult, test_suite::tempfile::tempdir};
 use std::{fs, sync::{Arc, atomic::AtomicBool}};
 
 #[test]
+fn second_phase_java_export_checks_current_local_sources() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("LocalSkin")).unwrap();
+    fs::write(root.join("LocalSkin/Alice.png"), b"local fixture").unwrap();
+    let config = Config::parse(r#"{"loadlist":[{"type":"Legacy","skin":"LocalSkin/{USERNAME}.png"}]}"#).unwrap();
+    let resolver = Resolver::new(root.into(), Arc::new(AtomicBool::new(false))).unwrap();
+    let profile = Profile {
+        skin: Some("LocalSkin/Alice.png".into()),
+        cape: Some("https://example.invalid/cape.png".into()),
+        model: Model::Slim,
+        ..Profile::default()
+    };
+    let exported = resolver.export_java_local_profile(&config, "Alice", 42, &profile).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&exported).unwrap();
+    assert_eq!(json, serde_json::json!({"skinUrl":"(LOCAL)LocalSkin/Alice.png","model":"slim"}));
+    assert!(resolver.export_java_local_profile(&config, "Bob", 42, &profile).is_err());
+    assert!(resolver.export_java_local_profile(&config, "Alice", 0, &profile).is_err());
+    let record = root.join("ProfileCache/gameprofile[id=00000000-0000-0000-0000-00000000002a, name=alice, properties={}].json");
+    fs::create_dir(record.parent().unwrap()).unwrap();
+    fs::write(&record, &exported).unwrap();
+    let policy = Policy::for_config(&config);
+    let restored = java_cache::load(root, &config, &policy, "Alice", 42).unwrap().unwrap();
+    assert_eq!(restored.profile.skin, profile.skin);
+    assert!(restored.profile.cape.is_none());
+    assert_eq!(restored.profile.model, Model::Slim);
+    assert_eq!(fs::read(&record).unwrap(), exported);
+    if let Some(path) = std::env::var_os("HORIZON_CSL_SECOND_PHASE_EVIDENCE") {
+        fs::write(std::path::PathBuf::from(path).join("java-profile-export.json"), &exported).unwrap();
+    }
+}
+
+#[test]
 fn java_slots_fill_both_live_and_rust_disk_without_persisting_java_values() {
     let directory = tempdir().unwrap();
     let root = directory.path();

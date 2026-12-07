@@ -128,10 +128,13 @@ pub fn cape(image: RgbaImage) -> Result<RgbaImage> {
     }
 }
 
-/// 静态披风允许标准 2:1 比例的半整数倍。其他纹理槽继续使用原尺寸规则。
+/// 静态披风允许 2:1 的细分尺寸，以及原宽度对齐的独立高度。
 pub(crate) fn java_static_cape_layout(size: (u32, u32)) -> bool {
     let (width, height) = size;
-    (64..=4096).contains(&width) && width % 32 == 0 && height == width / 2
+    (64..=4096).contains(&width)
+        && (32..=4096).contains(&height)
+        && ((width % 8 == 0 && height == width / 2)
+            || (width % 64 == 0 && height % 16 == 0))
 }
 
 /// Horizon 原生 64×64 槽位及原生 3D 皮肤外层使用的回退像素。

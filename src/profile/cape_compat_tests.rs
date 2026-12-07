@@ -9,6 +9,48 @@ fn patterned(width: u32, height: u32) -> RgbaImage {
     })
 }
 
+#[test]
+fn second_phase_static_cape_independent_axes_and_subpixel_uv() {
+    use crate::horizon::pack_wings;
+    let wings = RgbaImage::from_fn(64, 32, |x, y| Rgba([x as u8, y as u8, 91, 255]));
+    let wing_png = png(&wings);
+    let wing_bytes = pack_wings::pack_wing_bytes(&pack_wings::decode_pack_wings_for_composite(&wing_png).unwrap());
+    evidence("second-phase-wings.png", &wing_png);
+    for (width, height) in [(200, 100), (192, 112)] {
+        let raw = patterned(width, height);
+        let bytes = png(&raw);
+        let make = |bytes: &[u8]| {
+            Textures::default()
+                .prepare(bytes, 1, true, None, &AtomicBool::new(false))
+                .unwrap()
+                .0
+        };
+        let staged = make(&bytes).hd.unwrap();
+        assert_eq!((staged.width, staged.height), (width, height));
+        assert_eq!(&staged.rgba, raw.as_raw());
+        let name = format!("second-phase-{width}x{height}");
+        evidence(&format!("{name}.png"), &bytes);
+        evidence(&format!("{name}.rgba"), &staged.rgba);
+
+        let plain = RgbaImage::from_fn(width, height, |x, y| {
+            if x < 22 * width / 64 && y < 17 * height / 32 {
+                Rgba([x as u8, y as u8, 57, 197])
+            } else {
+                Rgba([0; 4])
+            }
+        });
+        let plain_png = png(&plain);
+        let cape = make(&plain_png);
+        assert!(!cape.elytra_pixels);
+        let (cw, ch, composite) = pack_wings::compose_fractional(
+            &cape.hd.unwrap().rgba, (width, height), &wing_bytes,
+        ).unwrap();
+        assert_eq!((cw, ch), (width, height));
+        evidence(&format!("{name}-plain.png"), &plain_png);
+        evidence(&format!("{name}-pack.rgba"), &composite);
+    }
+}
+
 fn png(image: &RgbaImage) -> Vec<u8> {
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, image::ImageFormat::Png).unwrap();
