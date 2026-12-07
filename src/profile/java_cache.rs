@@ -83,7 +83,8 @@ pub(super) fn load(
             Err(error) => return Err(error),
         }
     };
-    let old: JavaProfile = serde_json::from_slice(&bytes)?;
+    let json = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    let old: JavaProfile = serde_json::from_slice(json)?;
     let mut profile = Profile {
         model: match old.model.as_str() {
             Some("slim") => Model::Slim,

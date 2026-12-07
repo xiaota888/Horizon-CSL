@@ -117,3 +117,22 @@ fn each_java_slot_is_independent_and_requires_the_current_explicit_source() {
         assert_eq!(fs::read_to_string(&record).unwrap(), old);
     }
 }
+
+#[test]
+fn post_preview_java_utf8_bom_profile_preserves_identity_and_source_checks() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("ProfileCache")).unwrap();
+    let record = root.join("ProfileCache/GameProfile[id=00000000-0000-0000-0000-00000000002a, name=Alice, properties={}].json");
+    let text = "\u{feff}{\"skinUrl\":\"(LOCAL)LocalSkin/Alice.png\",\"capeUrl\":\"(LOCAL)LocalSkin/Bob.png\",\"model\":\"slim\"}";
+    fs::write(&record, text).unwrap();
+    let cfg = Config::parse(r#"{"enableLocalProfileCache":true,"loadlist":[{"name":"Local","type":"Legacy","skin":"LocalSkin/{USERNAME}.png","cape":"LocalSkin/{USERNAME}.png"}]}"#).unwrap();
+    let policy = Policy::for_config(&cfg);
+    let imported = java_cache::load(root,&cfg,&policy,"Alice",42).unwrap().unwrap();
+    assert_eq!(imported.profile.skin.as_deref(), Some("LocalSkin/Alice.png"));
+    assert_eq!(imported.profile.model, Model::Slim);
+    assert!(imported.profile.cape.is_none());
+    assert!(java_cache::load(root,&cfg,&policy,"Alice",43).unwrap().is_none());
+    assert_eq!(fs::read(record).unwrap(), text.as_bytes());
+}
+

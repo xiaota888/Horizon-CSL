@@ -191,3 +191,55 @@ fn stage2_valid_cape_metadata_controls_upload_frames_and_playback() {
         }
     }
 }
+
+#[test]
+fn post_preview_fractional_static_cape_preserves_original_pixels() {
+    for (w, h) in [(224, 112), (288, 144)] {
+        let original = patterned(w, h);
+        let bytes = png(&original);
+        let (cape, _) = Textures::default()
+            .prepare(&bytes, 1, true, None, &AtomicBool::new(false))
+            .unwrap();
+        let hd = cape.hd.as_ref().expect("original static cape");
+        assert_eq!((hd.width, hd.height), (w, h));
+        assert_eq!(hd.rgba.as_slice(), original.as_raw());
+        evidence(&format!("post-preview-{w}x{h}.png"), &bytes);
+        evidence(&format!("post-preview-{w}x{h}.rgba"), &hd.rgba);
+    }
+}
+
+#[test]
+fn post_preview_fractional_plain_cape_pack_and_large_fallback() {
+    use crate::horizon::pack_wings;
+    let wings = RgbaImage::from_fn(64, 32, |x, y| Rgba([x as u8, y as u8, 55, 255]));
+    evidence("post-preview-pack.png", &png(&wings));
+    for (w, h) in [(224, 112), (288, 144)] {
+        let mut original = RgbaImage::new(w, h);
+        original.put_pixel(3, 4, Rgba([12, 34, 56, 200]));
+        original.put_pixel(22 * w / 64 - 1, 17 * h / 32 - 1, Rgba([88, 99, 66, 255]));
+        let bytes = png(&original);
+        let (cape, _) = Textures::default()
+            .prepare(&bytes, 1, true, None, &AtomicBool::new(false))
+            .unwrap();
+        assert!(!cape.elytra_pixels);
+        let hd = cape.hd.unwrap();
+        let (cw, ch, composite) = pack_wings::compose_fractional(
+            &hd.rgba, (w, h), &pack_wings::pack_wing_bytes(&wings)
+        ).expect("fractional pack composition");
+        assert_eq!((cw, ch), (w, h));
+        evidence(&format!("post-preview-plain-{w}x{h}.png"), &bytes);
+        evidence(&format!("post-preview-plain-{w}x{h}-pack.rgba"), &composite);
+    }
+    // The newly supported fractional Cape above the atlas maximum must retain
+    // the compatible fallback, while the compositor never allocates that size.
+    let large = RgbaImage::from_pixel(2080, 1040, Rgba([18, 45, 66, 255]));
+    let (texture, _) = Textures::default()
+        .prepare(&png(&large), 1, true, None, &AtomicBool::new(false))
+        .unwrap();
+    assert!(texture.hd.is_none());
+    assert_eq!(texture.rgba.len(), 64 * 64 * 4);
+    assert_eq!(&texture.rgba[..4], &[18, 45, 66, 255]);
+    assert!(pack_wings::compose_fractional(large.as_raw(), large.dimensions(),
+        &pack_wings::pack_wing_bytes(&wings)).is_none());
+}
+

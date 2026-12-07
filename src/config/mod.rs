@@ -58,6 +58,7 @@ impl Default for Config {
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self, String> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let object = value.as_object_mut().ok_or("配置必须是 JSON 对象")?;
         for key in [
@@ -149,6 +150,7 @@ impl Config {
         Ok(config)
     }
     pub fn import_extra(&mut self, text: &str) -> Result<bool, String> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut entry: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         Source::normalize(&mut entry)?;
         Source::fill_named_defaults(&mut entry, &defaults::sources());

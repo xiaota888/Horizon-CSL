@@ -99,7 +99,8 @@ pub fn compose_fractional(
     let ww = u32::from_le_bytes(wings.get(..4)?.try_into().ok()?);
     let wh = u32::from_le_bytes(wings.get(4..8)?.try_into().ok()?);
     let wings = &wings[8..];
-    if !(valid_dimensions(cw, ch) || texture::java_static_cape_layout(cape_size))
+    if cw.max(ch) > super::hd_atlas::MAX_TEXTURE_SIDE
+        || !(valid_dimensions(cw, ch) || texture::java_static_cape_layout(cape_size))
         || !valid_dimensions(ww, wh)
         || cape.len() != (cw * ch * 4) as usize
         || wings.len() != (ww * wh * 4) as usize
