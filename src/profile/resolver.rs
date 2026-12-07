@@ -460,7 +460,9 @@ impl Resolver {
 
     fn java_registry(&mut self, config: &Config) -> Arc<java_worker::Registry> {
         if self.java_task.is_none() {
-            let next = java_worker::Registry::refresh(&self.root, config, &self.java);
+            let mut next = java_worker::Registry::refresh(&self.root, config, &self.java);
+            next.confirm_candidate_approvals(&self.java, config);
+            next.confirm_candidate_liveness(&self.java);
             self.java.retire_missing(&next);
             self.java = Arc::new(next);
         }

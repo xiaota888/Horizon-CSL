@@ -4,6 +4,8 @@ mod migration;
 mod platform;
 mod process;
 mod protocol;
+mod scratch;
+pub(crate) use scratch::recover as recover_scratch;
 
 use crate::{
     config::{Config, Source, java_provider_id},
@@ -416,6 +418,10 @@ impl Registry {
                 "quota": status.quota,
                 "processTree": status.tree,
                 "lastIsolationFailure": status.isolation_error,
+                "startupStageMillis": status.staging_ms,
+                "startupCreateMillis": status.create_ms,
+                "startupHelloMillis": status.hello_ms,
+                "startupResult": status.startup_result,
                 "isolationOsError": status.isolation_os_error,
                 "workerState": status.state,
                 "lastError": status.error,
@@ -548,6 +554,10 @@ struct WorkerStatus {
     tree: Option<&'static str>,
     isolation_error: Option<&'static str>,
     isolation_os_error: Option<i32>,
+    staging_ms: Option<u64>,
+    create_ms: Option<u64>,
+    hello_ms: Option<u64>,
+    startup_result: Option<&'static str>,
     state: Option<&'static str>,
     error: Option<&'static str>,
     started: Option<u64>,
@@ -674,7 +684,8 @@ impl Provider {
                 };
                 Error::Network(format!("Java Provider {} {reason}", self.lease.id))
             })?;
-        let deadline = Instant::now() + Duration::from_secs(22);
+        // The caller stays bounded even if an OS process creation or I/O hangs.
+        let deadline = Instant::now() + Duration::from_secs(34);
         loop {
             let response = receive.recv_timeout(POLL);
             if !self.lease.active() || cancelled.load(Ordering::Acquire) {

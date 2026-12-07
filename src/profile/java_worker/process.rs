@@ -3,10 +3,10 @@ use super::{
     JARS, Lease, POLL, Plan, Request, WorkerId, migration,
     platform::{Liveness, Tree},
     protocol,
+    scratch::Scratch,
 };
 use crate::error::{Error, Result};
 use std::{
-    fs,
     io::{BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -19,11 +19,49 @@ use std::{
     time::{Duration, Instant},
 };
 
-const HELLO_TIMEOUT: Duration = Duration::from_secs(3);
+// JDK cold page faults happen after the OS creates the process. Keep this
+// budget separate from the existing callback and initialization deadlines.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(if cfg!(target_os = "linux") { 7 } else { 3 });
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 const INIT_TIMEOUT: Duration = Duration::from_secs(5);
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 const STOP_TIMEOUT: Duration = Duration::from_millis(200);
 const RETRY_DELAY: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+struct StartupTiming {
+    stage: Option<Duration>,
+    create: Option<Duration>,
+    hello: Option<Duration>,
+    stage_result: &'static str,
+}
+
+impl StartupTiming {
+    fn record(&self, lease: &Lease, result: &str) {
+        let millis = |duration: Option<Duration>| duration.map(|value| value.as_millis() as u64);
+        let mut status = migration::lock(&lease.status);
+        status.staging_ms = millis(self.stage);
+        status.create_ms = millis(self.create);
+        status.hello_ms = millis(self.hello);
+        status.startup_result = Some(match result {
+            "ready" => "ready",
+            "create_error" => "create_error",
+            "handshake_timeout" => "handshake_timeout",
+            "handshake_error" => "handshake_error",
+            _ => "registration_or_initialization_error",
+        });
+        #[cfg(test)]
+        if std::env::var_os("HORIZON_CSL_WORKER_TIMING").is_some() {
+            println!(
+                "CSL_WORKER_START {{\"staging_ms\":{},\"create_ms\":{},\"hello_ms\":{},\"result\":\"{}\"}}",
+                status.staging_ms.map_or(-1, |v| v as i64),
+                status.create_ms.map_or(-1, |v| v as i64),
+                status.hello_ms.map_or(-1, |v| v as i64),
+                status.startup_result.unwrap_or("unknown"),
+            );
+        }
+    }
+}
 
 pub(super) fn supervise(lease: &Lease, plan: &Plan, requests: Receiver<Request>) {
     let mut session: Option<Session> = None;
@@ -111,31 +149,6 @@ pub(super) fn supervise(lease: &Lease, plan: &Plan, requests: Receiver<Request>)
     status.liveness = None;
 }
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(root: &Path, id: WorkerId) -> Result<Self> {
-        let base = root.join("JavaWorker");
-        let base = base.canonicalize()?;
-        if !base.starts_with(root) {
-            return Err(Error::Security(
-                "Java Worker scratch escapes the instance".into(),
-            ));
-        }
-        let path = base.join(format!("java-worker-{id}"));
-        fs::create_dir(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if let Err(e) = fs::remove_dir_all(&self.0) {
-            log::warn!("Java Worker could not clean its staging directory: {e}");
-        }
-    }
-}
-
 struct Session {
     // Removed after the supervised tree is terminated.
     _scratch: Scratch,
@@ -151,16 +164,17 @@ struct Session {
 }
 
 impl Session {
-    fn spawn(lease: &Lease, plan: &Plan) -> Result<Self> {
+    fn spawn(lease: &Lease, plan: &Plan, timing: &mut StartupTiming) -> Result<Self> {
+        let staging = Instant::now();
         let id = uuid::Uuid::new_v4().simple();
         let scratch = Scratch::new(&plan.root, id)?;
         for (artifact, name) in plan.runtime.iter().zip(JARS) {
-            artifact.snapshot(&plan.root, &scratch.0.join(name))?;
+            artifact.snapshot(&plan.root, &scratch.path.join(name))?;
         }
         plan.archive
-            .snapshot(&plan.root, &scratch.0.join("provider.jar"))?;
+            .snapshot(&plan.root, &scratch.path.join("provider.jar"))?;
         for (index, (_, artifact)) in plan.dependencies.iter().enumerate() {
-            artifact.snapshot(&plan.root, &scratch.0.join(format!("dep-{index}.jar")))?;
+            artifact.snapshot(&plan.root, &scratch.path.join(format!("dep-{index}.jar")))?;
         }
         let java = java_command()?;
         let classpath = std::env::join_paths(JARS.iter().map(Path::new))
@@ -169,7 +183,7 @@ impl Session {
         if plan.restricted {
             cmd.env_clear().env("TMPDIR", "tmp");
         }
-        cmd.current_dir(&scratch.0)
+        cmd.current_dir(&scratch.path)
             .args([
                 "-Xmx64m",
                 "-XX:ActiveProcessorCount=2",
@@ -193,14 +207,19 @@ impl Session {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let (child, tree) = Tree::spawn(
+        timing.stage = Some(staging.elapsed());
+        let creation = Instant::now();
+        let launch = Tree::spawn(
             &mut cmd,
             plan.schema == 2,
             plan.restricted,
             &java,
-            &scratch.0,
-        )
-        .map_err(|error| {
+            &scratch.path,
+            #[cfg(target_os = "linux")]
+            Some(scratch.ledger()),
+        );
+        timing.create = Some(creation.elapsed());
+        let (child, tree) = launch.map_err(|error| {
             let mut status = migration::lock(&lease.status);
             status.isolation_error = Some(if error.kind() == std::io::ErrorKind::Unsupported {
                 "unsupported"
@@ -259,8 +278,17 @@ impl Session {
 
     fn launch(lease: &Lease, plan: &Plan, cancelled: &AtomicBool) -> Result<Self> {
         migration::lock(&lease.status).state = Some("starting");
-        let mut worker = Self::spawn(lease, plan)
-            .map_err(|e| Error::Network(format!("Java Provider {} launch: {e}", lease.id)))?;
+        let mut timing = StartupTiming::default();
+        let mut worker = match Self::spawn(lease, plan, &mut timing) {
+            Ok(worker) => worker,
+            Err(error) => {
+                timing.record(lease, "create_error");
+                return Err(Error::Network(format!(
+                    "Java Provider {} launch: {error}",
+                    lease.id
+                )));
+            }
+        };
         {
             let mut status = migration::lock(&lease.status);
             status.liveness = Some(Liveness::observe(&worker.child)?);
@@ -297,13 +325,23 @@ impl Session {
             }
         }
         let start = (|| {
+            let handshake = Instant::now();
             let hello = worker.control(
                 lease,
                 "HELLO",
                 &[protocol::VERSION.into()],
                 HELLO_TIMEOUT,
                 Some(cancelled),
-            )?;
+            );
+            timing.hello = Some(handshake.elapsed());
+            timing.stage_result = if hello.is_ok() {
+                "registration_or_initialization_error"
+            } else if worker.timed_out {
+                "handshake_timeout"
+            } else {
+                "handshake_error"
+            };
+            let hello = hello?;
             if hello != [protocol::VERSION, "21"] {
                 return Err(Error::Invalid(
                     "unsupported Java Worker IPC or JDK (requires JDK 21)".into(),
@@ -331,10 +369,10 @@ impl Session {
                 ));
             }
             worker.control(lease, "INIT", &[], INIT_TIMEOUT, Some(cancelled))?;
-            worker.control(lease, "ENABLE", &[], HELLO_TIMEOUT, Some(cancelled))?;
+            worker.control(lease, "ENABLE", &[], CONTROL_TIMEOUT, Some(cancelled))?;
             if plan.schema == 2 {
                 let health =
-                    worker.control(lease, "HEALTH", &[], HELLO_TIMEOUT, Some(cancelled))?;
+                    worker.control(lease, "HEALTH", &[], CONTROL_TIMEOUT, Some(cancelled))?;
                 if health != ["ready"] {
                     return Err(Error::Invalid("invalid Worker health response".into()));
                 }
@@ -342,11 +380,13 @@ impl Session {
             Ok(())
         })();
         if let Err(error) = start {
+            timing.record(lease, timing.stage_result);
             if matches!(error, Error::Cancelled) || worker.timed_out {
                 worker.cancel(lease);
             }
             return Err(error);
         }
+        timing.record(lease, "ready");
         migration::lock(&lease.status).state = Some("running");
         Ok(worker)
     }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::{
     ffi::CString,
-    fs, io,
+    fs::{self, File},
+    io,
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::ffi::OsStrExt,
+        unix::{ffi::OsStrExt, fs::MetadataExt},
     },
     path::Path,
 };
@@ -79,7 +80,18 @@ impl Rules {
                 rules.add(path, READ_FILE)?;
             }
         }
-        rules.add(scratch, READ_FILE | READ_DIR)?;
+        rules.add(scratch, READ_DIR)?;
+        for name in super::super::JARS.into_iter().chain(["provider.jar"]) {
+            rules.add_artifact(&scratch.join(name))?;
+        }
+        for index in 0..8 {
+            let dependency = scratch.join(format!("dep-{index}.jar"));
+            match rules.add_artifact(&dependency) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
         let temp = scratch.join("tmp");
         fs::create_dir(&temp)?;
         rules.add(&temp, TEMP)?;
@@ -87,11 +99,20 @@ impl Rules {
     }
 
     fn add(&self, path: &Path, access: u64) -> io::Result<()> {
-        let path = CString::new(path.as_os_str().as_bytes())
-            .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-        let fd = owned(i64::from(unsafe {
-            libc::open(path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC)
-        }))?;
+        self.add_fd(&open_path(path, 0)?, access)
+    }
+
+    fn add_artifact(&self, path: &Path) -> io::Result<()> {
+        // Bind the rule to the checked inode without following a substituted link.
+        let file = File::from(open_path(path, libc::O_NOFOLLOW)?);
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(io::Error::from_raw_os_error(libc::EPERM));
+        }
+        self.add_fd(&file, READ_FILE)
+    }
+
+    fn add_fd(&self, fd: &impl AsRawFd, access: u64) -> io::Result<()> {
         let rule = PathRule {
             access,
             parent_fd: fd.as_raw_fd(),
@@ -114,6 +135,14 @@ impl Rules {
             Err(io::Error::last_os_error())
         }
     }
+}
+
+fn open_path(path: &Path, flags: libc::c_int) -> io::Result<OwnedFd> {
+    let path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+    owned(i64::from(unsafe {
+        libc::open(path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC | flags)
+    }))
 }
 
 fn owned(result: i64) -> io::Result<OwnedFd> {

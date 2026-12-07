@@ -4,7 +4,7 @@ use std::{
     io,
     mem::zeroed,
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
+        fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
         unix::process::CommandExt,
     },
     path::Path,
@@ -53,10 +53,15 @@ impl Tree {
         restricted: bool,
         java: &Path,
         scratch: &Path,
+        ledger: Option<&std::fs::File>,
     ) -> io::Result<(Child, Self)> {
         let filter = filter(locked || restricted)?;
         let rules = restricted
             .then(|| landlock::Rules::prepare(java, scratch))
+            .transpose()?;
+        // Keep the lock alive in the guardian across abrupt host exit.
+        let ledger = ledger
+            .map(|file| file.as_fd().try_clone_to_owned())
             .transpose()?;
         let (reader, writer) = guardian::pipe()?;
         let open_max =
@@ -74,7 +79,13 @@ impl Tree {
                 {
                     return Err(io::Error::last_os_error());
                 }
-                guardian::start(&reader, open_max)?;
+                // Retain the spawn error pipe until exec, then inherit only stdio.
+                // Closing outright here would discard Rust's exec failure report.
+                const CLOEXEC: u32 = 1 << 2;
+                if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, CLOEXEC) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                guardian::start(&reader, ledger.as_ref(), open_max)?;
                 if let Some(rules) = &rules {
                     rules.activate()?;
                 }
@@ -120,6 +131,10 @@ impl Tree {
         let _ = child.wait();
     }
 }
+
+#[cfg(test)]
+#[path = "linux_boundary_tests.rs"]
+mod boundary_tests;
 
 fn filter(locked: bool) -> io::Result<Vec<libc::sock_filter>> {
     let arch = match std::env::consts::ARCH {

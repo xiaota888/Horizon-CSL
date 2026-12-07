@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Plan, Provider};
+use super::{Kit, Plan, Provider, Registry};
+use crate::config::{Config, java_provider_id};
 use crate::error::{Error, Result};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -117,6 +118,86 @@ impl Updates {
             }
         }
     }
+}
+
+impl Registry {
+    /// Re-read the installation on the loader thread before entering the
+    /// publish barrier. A removed approval is a revocation, not a rollback.
+    pub(crate) fn confirm_candidate_approvals(&mut self, previous: &Self, config: &Config) {
+        self.confirm_candidates(previous, |id, provider| {
+            let root = &provider.plan.root;
+            let approval = root.join(format!("JavaProviders/{id}.json"));
+            if !approval.is_file() {
+                return Confirmation::Revoke;
+            }
+            let kit = crate::profile::resolver::local(root, "JavaWorker/approved.json", 4096)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Kit>(&bytes).ok())
+                .filter(|kit| kit.schema == 1);
+            let Some(kit) = kit else {
+                return Confirmation::Revoke;
+            };
+            let Some(source) = config
+                .loadlist
+                .iter()
+                .find(|source| source.enabled() && java_provider_id(&source.api) == Some(id))
+            else {
+                return Confirmation::Revoke;
+            };
+            match Plan::load(root, id, source, &kit) {
+                Ok(plan) if &plan == provider.plan.as_ref() => Confirmation::Keep,
+                _ => Confirmation::Rollback("approval_changed_before_commit"),
+            }
+        });
+    }
+
+    /// The publish barrier must only do an in-memory status and native process
+    /// check. Failed candidates leave the old generation published.
+    pub(crate) fn confirm_candidate_liveness(&mut self, previous: &Self) {
+        self.confirm_candidates(previous, |_, provider| {
+            if provider.lease.running() {
+                Confirmation::Keep
+            } else {
+                Confirmation::Rollback("unhealthy_candidate")
+            }
+        });
+    }
+
+    fn confirm_candidates(
+        &mut self,
+        previous: &Self,
+        confirm: impl Fn(&str, &Provider) -> Confirmation,
+    ) {
+        let mut updates = lock(&self.1);
+        self.0.retain(|id, provider| {
+            let Some(old) = previous.0.get(id) else {
+                return true;
+            };
+            if Arc::ptr_eq(old, provider) || updates.outcome(id) != "validated" {
+                return true;
+            }
+            match confirm(id, provider) {
+                Confirmation::Keep => true,
+                Confirmation::Rollback(reason) => {
+                    provider.lease.revoked.store(true, Ordering::Release);
+                    updates.note(id, reason);
+                    *provider = old.clone();
+                    old.lease.active()
+                }
+                Confirmation::Revoke => {
+                    provider.lease.revoked.store(true, Ordering::Release);
+                    updates.note(id, "approval_removed");
+                    false
+                }
+            }
+        });
+    }
+}
+
+enum Confirmation {
+    Keep,
+    Rollback(&'static str),
+    Revoke,
 }
 
 /// Diagnostic strings use a fixed vocabulary and never return paths or provider messages.

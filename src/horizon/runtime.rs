@@ -263,6 +263,7 @@ impl Runtime {
                 announce(store.current());
                 worker_update_skull.store(store.current().force_update_skull, Ordering::Release);
                 resolver.clean_on_start(store.current());
+                crate::profile::java_worker::recover_scratch(&worker_root);
                 let registry = crate::profile::extensions::Registry::load(&worker_root, store.current());
                 let mut java = Arc::new(java_worker::Registry::refresh(
                     &worker_root, store.current(), &Default::default(),
@@ -356,7 +357,8 @@ impl Runtime {
                         }
                         let registry = crate::profile::extensions::Registry::load(&worker_root, store.current());
                         let scope = registry.scope();
-                        let next_java = java_worker::Registry::refresh(&worker_root, store.current(), &java);
+                        let mut next_java = java_worker::Registry::refresh(&worker_root, store.current(), &java);
+                        next_java.confirm_candidate_approvals(&java, store.current());
                         if changed || java.scope() != next_java.scope() || worker_settings.read().ok()
                             .and_then(|current| current.clone())
                             .is_some_and(|current| current.descriptor_scope != scope)
@@ -368,6 +370,7 @@ impl Runtime {
                                     Ordering::Release,
                                 );
                                 let generation = active.as_ref().map_or(0, |s| s.generation.wrapping_add(1));
+                                next_java.confirm_candidate_liveness(&java);
                                 java.retire_missing(&next_java);
                                 java = Arc::new(next_java);
                                 *active = Some(Arc::new(Settings::with_registry(

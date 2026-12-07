@@ -12,29 +12,38 @@ pub(super) fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
 }
 
-pub(super) fn start(reader: &OwnedFd, open_max: RawFd) -> io::Result<()> {
+pub(super) fn start(reader: &OwnedFd, ledger: Option<&OwnedFd>, open_max: RawFd) -> io::Result<()> {
     let reader = reader.as_raw_fd();
     let pid = unsafe { libc::fork() };
     match pid {
         -1 => Err(io::Error::last_os_error()),
-        0 => watch(reader, open_max),
+        0 => watch(reader, ledger.map(AsRawFd::as_raw_fd), open_max),
         _ => Ok(()),
     }
 }
 
-fn watch(reader: RawFd, open_max: RawFd) -> ! {
+fn watch(reader: RawFd, ledger: Option<RawFd>, open_max: RawFd) -> ! {
     // Only raw async-signal-safe operations are used in this forked process.
     // Retain neither the parent's liveness writer nor either JVM IPC pipe.
     unsafe {
-        if libc::dup2(reader, 3) == -1 {
+        // Duplicate the lock before replacing either fixed descriptor.
+        let lock = ledger.map(|fd| libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 5));
+        if lock == Some(-1) || libc::dup2(reader, 3) == -1 {
+            libc::kill(0, libc::SIGKILL);
+            libc::_exit(125);
+        }
+        if let Some(lock) = lock
+            && libc::dup2(lock, 4) == -1
+        {
             libc::kill(0, libc::SIGKILL);
             libc::_exit(125);
         }
         for fd in 0..3 {
             libc::close(fd);
         }
-        if libc::syscall(libc::SYS_close_range, 4u32, u32::MAX, 0u32) != 0 {
-            for fd in 4..open_max {
+        let first = if ledger.is_some() { 5 } else { 4 };
+        if libc::syscall(libc::SYS_close_range, first as u32, u32::MAX, 0u32) != 0 {
+            for fd in first..open_max {
                 libc::close(fd);
             }
         }

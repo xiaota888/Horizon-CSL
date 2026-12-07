@@ -117,6 +117,25 @@ def build_fixtures(output, work, javac, api, classpath):
     locked.mkdir()
     run(javac, "--release", "21", "-d", locked, HERE / "LockedHelper.java")
     pack(output / "locked-dependency.jar", locked)
+    helper_v2 = work / "helper-v2"
+    helper_v2.mkdir()
+    original = (HERE / "LockedHelper.java").read_text(encoding="utf-8")
+    updated = original.replace("https://example.invalid/locked-", "https://example.invalid/locked-v2-")
+    if updated == original:
+        raise RuntimeError("dependency fixture prefix missing")
+    source_v2 = helper_v2 / "LockedHelper.java"
+    source_v2.write_text(updated, encoding="utf-8")
+    run(javac, "--release", "21", "-d", helper_v2, source_v2)
+    pack(output / "locked-dependency-v2.jar", helper_v2)
+    resources_only = work / "resources-only"
+    resources_only.mkdir()
+    pack(output / "dependency-metadata.jar", resources_only, {"version.txt": b"metadata v2"})
+    for stage in (
+        "process-start", "before-hello", "after-hello", "register", "after-register",
+        "init", "after-init", "before-health", "health", "after-health", "first-profile",
+    ):
+        pack(output / f"migration-{stage}.jar", resources_only,
+             {"fixture/migration-stage": stage.encode("ascii")})
     for name, extra in (
         ("locked", {"fixture/locked": b"1"}),
         ("init-timeout", {"fixture/init-timeout": b"1"}),

@@ -588,7 +588,18 @@ fn host_guardian_reclaims_two_real_worker_trees_after_exit_and_signals() {
         wait_for(Duration::from_secs(6), || {
             processes.iter().all(Identity::stopped).then_some(())
         });
-        println!("host signal {signal:?}: two JVMs and both generations of descendants stopped");
+        let unowned = path.join("JavaWorker/java-worker-91689d6d41be4183ad5631aac04a1165");
+        fs::create_dir(&unowned).unwrap();
+        fs::write(unowned.join("owned-by-user"), b"fixture").unwrap();
+        wait_for(Duration::from_secs(6), || {
+            crate::profile::java_worker::recover_scratch(path);
+            (workers(path) == [unowned.clone()]).then_some(())
+        });
+        crate::profile::java_worker::recover_scratch(path);
+        assert_eq!(fs::read(unowned.join("owned-by-user")).unwrap(), b"fixture");
+        let ownership_records = path.join("JavaWorker/.csl-scratch-ledger");
+        assert_eq!(ownership_records.read_dir().unwrap().count(), 0);
+        println!("host signal {signal:?}: both process trees stopped and owned scratch recovered");
     }
 }
 
@@ -758,3 +769,6 @@ fn candidate_exiting_after_health_does_not_replace_a_live_provider() {
     });
     wait_for(Duration::from_secs(5), || (!scratch.exists()).then_some(()));
 }
+
+#[path = "java_migration_race_tests.rs"]
+mod migration_races;
