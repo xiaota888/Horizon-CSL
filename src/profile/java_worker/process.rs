@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{JARS, Lease, POLL, Plan, Request, WorkerId, migration, platform::Tree, protocol};
+use super::{
+    JARS, Lease, POLL, Plan, Request, WorkerId, migration,
+    platform::{Liveness, Tree},
+    protocol,
+};
 use crate::error::{Error, Result};
 use std::{
     fs,
@@ -7,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
     },
@@ -33,6 +38,7 @@ pub(super) fn supervise(lease: &Lease, plan: &Plan, requests: Receiver<Request>)
                     status.state = Some("exited");
                     status.error = Some("worker_exited");
                     status.worker = None;
+                    status.liveness = None;
                     retry_at = Instant::now() + RETRY_DELAY;
                 }
                 continue;
@@ -87,6 +93,7 @@ pub(super) fn supervise(lease: &Lease, plan: &Plan, requests: Receiver<Request>)
                 let mut status = migration::lock(&lease.status);
                 status.state = Some("cooldown");
                 status.worker = None;
+                status.liveness = None;
                 retry_at = Instant::now() + RETRY_DELAY;
                 Err(error)
             }
@@ -101,6 +108,7 @@ pub(super) fn supervise(lease: &Lease, plan: &Plan, requests: Receiver<Request>)
     let mut status = migration::lock(&lease.status);
     status.state = Some("stopped");
     status.worker = None;
+    status.liveness = None;
 }
 
 struct Scratch(PathBuf);
@@ -137,6 +145,7 @@ struct Session {
     stdin: Option<ChildStdin>,
     frames: Option<Receiver<Result<String>>>,
     reader: Option<thread::JoinHandle<()>>,
+    pipe_open: Arc<AtomicBool>,
     request_id: u64,
     timed_out: bool,
 }
@@ -156,9 +165,23 @@ impl Session {
         let java = java_command()?;
         let classpath = std::env::join_paths(JARS.iter().map(Path::new))
             .map_err(|e| Error::Invalid(e.to_string()))?;
-        let mut cmd = Command::new(java);
+        let mut cmd = Command::new(&java);
+        if plan.restricted {
+            cmd.env_clear().env("TMPDIR", "tmp");
+        }
         cmd.current_dir(&scratch.0)
-            .args(["-Xmx64m", "-XX:ActiveProcessorCount=2", "-XX:+UseSerialGC", "-Djava.io.tmpdir=.", "-cp"])
+            .args([
+                "-Xmx64m",
+                "-XX:ActiveProcessorCount=2",
+                "-XX:+UseSerialGC",
+                "-XX:-UsePerfData",
+                if plan.restricted {
+                    "-Djava.io.tmpdir=tmp"
+                } else {
+                    "-Djava.io.tmpdir=."
+                },
+                "-cp",
+            ])
             .arg(classpath)
             .arg("SpiSession")
             .arg(id.to_string())
@@ -170,9 +193,24 @@ impl Session {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let (child, tree) = Tree::spawn(&mut cmd, plan.schema == 2).map_err(|error| {
+        let (child, tree) = Tree::spawn(
+            &mut cmd,
+            plan.schema == 2,
+            plan.restricted,
+            &java,
+            &scratch.0,
+        )
+        .map_err(|error| {
+            let mut status = migration::lock(&lease.status);
+            status.isolation_error = Some(if error.kind() == std::io::ErrorKind::Unsupported {
+                "unsupported"
+            } else {
+                "native_launch_failed"
+            });
+            status.isolation_os_error = error.raw_os_error();
             Error::Network(format!(
-                "Worker isolation/startup failed ({:?})",
+                "Worker isolation/startup failed ({:?}, {:?})",
+                error.kind(),
                 error.raw_os_error()
             ))
         })?;
@@ -184,6 +222,7 @@ impl Session {
             stdin: None,
             frames: None,
             reader: None,
+            pipe_open: Arc::new(AtomicBool::new(true)),
             request_id: 0,
             timed_out: false,
         };
@@ -191,6 +230,7 @@ impl Session {
         let stdout = worker.child.stdout.take().expect("piped Worker stdout");
         let (send, frames) = mpsc::sync_channel(2);
         worker.frames = Some(frames);
+        let pipe_open = worker.pipe_open.clone();
         worker.reader = Some(
             thread::Builder::new()
                 .name("CSL Java IPC reader".into())
@@ -211,6 +251,7 @@ impl Session {
                             _ => break,
                         }
                     }
+                    pipe_open.store(false, Ordering::Release);
                 })?,
         );
         Ok(worker)
@@ -222,16 +263,38 @@ impl Session {
             .map_err(|e| Error::Network(format!("Java Provider {} launch: {e}", lease.id)))?;
         {
             let mut status = migration::lock(&lease.status);
+            status.liveness = Some(Liveness::observe(&worker.child)?);
+            status.worker_pipe = Some(worker.pipe_open.clone());
             status.worker = Some(worker.id.to_string());
             status.started = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()
                 .map(|d| d.as_secs());
-            status.isolation = Some(if cfg!(windows) || cfg!(target_os = "linux") {
-                "basic"
+            status.isolation_error = None;
+            status.isolation_os_error = None;
+            if cfg!(target_os = "linux") {
+                status.isolation = Some(if plan.restricted {
+                    "restricted"
+                } else {
+                    "basic"
+                });
+                status.network = Some(if plan.schema == 2 || plan.restricted {
+                    "socket_denied"
+                } else {
+                    "unrestricted"
+                });
+                status.process = Some("seccomp");
+                status.quota = Some("file_size_32_mib");
+                status.tree = Some("process_group_guardian");
+            } else if cfg!(windows) {
+                status.isolation = Some("basic");
+                status.network = Some("unrestricted");
+                status.process = Some("launcher_identity");
+                status.quota = Some("job_12_processes_768_mib");
+                status.tree = Some("job_object");
             } else {
-                "unisolated"
-            });
+                status.isolation = Some("unisolated");
+            }
         }
         let start = (|| {
             let hello = worker.control(

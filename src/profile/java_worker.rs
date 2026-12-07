@@ -75,6 +75,7 @@ struct Plan {
     runtime: [Artifact; JARS.len()],
     archive: Artifact,
     schema: u32,
+    restricted: bool,
     version: Option<String>,
     dependencies: Vec<(Dependency, Artifact)>,
 }
@@ -252,6 +253,12 @@ impl Plan {
                 kit.sha256[index].clone(),
             )
         };
+        let restricted = match source.options.get("javaIsolation") {
+            None => false,
+            Some(value) if value.as_str() == Some("basic") => false,
+            Some(value) if value.as_str() == Some("restricted") => true,
+            Some(_) => return Err(Error::Invalid("unsupported Java isolation mode".into())),
+        };
         Ok(Self {
             root: root.into(),
             source: source.fingerprint(),
@@ -263,6 +270,7 @@ impl Plan {
             ],
             archive: Artifact::new(root, archive_path, approval.sha256)?,
             schema: approval.schema,
+            restricted,
             version: approval.version,
             dependencies: approval
                 .dependencies
@@ -402,6 +410,13 @@ impl Registry {
                 "workerId": status.worker,
                 "approval": if provider.lease.active() { "approved" } else { "revoked" },
                 "isolation": status.isolation,
+                "fileIsolation": status.isolation.map(|mode| if mode == "restricted" { "landlock" } else { "unrestricted" }),
+                "networkIsolation": status.network,
+                "processIsolation": status.process,
+                "quota": status.quota,
+                "processTree": status.tree,
+                "lastIsolationFailure": status.isolation_error,
+                "isolationOsError": status.isolation_os_error,
                 "workerState": status.state,
                 "lastError": status.error,
                 "lastStartUnixSeconds": status.started,
@@ -524,7 +539,15 @@ struct Lease {
 #[derive(Default)]
 struct WorkerStatus {
     worker: Option<String>,
+    liveness: Option<platform::Liveness>,
+    worker_pipe: Option<Arc<AtomicBool>>,
     isolation: Option<&'static str>,
+    network: Option<&'static str>,
+    process: Option<&'static str>,
+    quota: Option<&'static str>,
+    tree: Option<&'static str>,
+    isolation_error: Option<&'static str>,
+    isolation_os_error: Option<i32>,
     state: Option<&'static str>,
     error: Option<&'static str>,
     started: Option<u64>,
@@ -533,7 +556,17 @@ struct WorkerStatus {
 
 impl Lease {
     fn running(&self) -> bool {
-        self.active() && migration::lock(&self.status).state == Some("running")
+        let status = migration::lock(&self.status);
+        self.active()
+            && status.state == Some("running")
+            && status
+                .worker_pipe
+                .as_ref()
+                .is_some_and(|pipe| pipe.load(Ordering::Acquire))
+            && status
+                .liveness
+                .as_ref()
+                .is_some_and(platform::Liveness::alive)
     }
 
     fn failed(&self, error: &Error) {

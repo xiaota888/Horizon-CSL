@@ -454,3 +454,307 @@ fn native_process_tree_stops_on_revoke_timeout_and_crash_without_stopping_siblin
         });
     }
 }
+
+#[test]
+fn requested_restricted_mode_is_enforced_or_startup_fails_closed() {
+    let instance = root();
+    let path = instance.path();
+    let (_, lock) = install(
+        path,
+        "first",
+        "isolated",
+        &fixtures().join("locked.jar"),
+        &[LIB],
+    );
+    approve(path, "first", &lock);
+    let mut cfg = config(&["first"]);
+    cfg.loadlist[0]
+        .options
+        .insert("javaIsolation".into(), json!("restricted"));
+    let mut resolver = opener(path);
+    #[cfg(windows)]
+    {
+        let error = lookup(&mut resolver, &cfg, "Alice").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("isolation/startup failed (Unsupported"),
+            "{error}"
+        );
+        assert!(workers(path).is_empty());
+        assert_eq!(
+            status(&resolver, "first", "lastError"),
+            "isolation_start_failed"
+        );
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let tree = path.join("JavaWorker");
+        fs::write(tree.join("boundary-private.txt"), b"outside read").unwrap();
+        fs::write(tree.join("boundary-config.json"), b"unchanged").unwrap();
+        fs::create_dir(tree.join("sibling-private")).unwrap();
+        fs::write(tree.join("sibling-private/data.txt"), b"sibling read").unwrap();
+        assert!(lookup(&mut resolver, &cfg, "Alice").is_ok());
+        let scratch = workers(path).pop().unwrap();
+        std::os::unix::fs::symlink(
+            tree.join("boundary-private.txt"),
+            scratch.join("tmp/boundary-link"),
+        )
+        .unwrap();
+        assert_eq!(
+            lookup(&mut resolver, &cfg, "FileProbe")
+                .unwrap()
+                .skin
+                .as_deref(),
+            Some("https://example.invalid/files-restricted.png")
+        );
+        assert_eq!(status(&resolver, "first", "fileIsolation"), "landlock");
+        assert_eq!(
+            fs::read(tree.join("boundary-config.json")).unwrap(),
+            b"unchanged"
+        );
+        assert_eq!(
+            fs::read(scratch.join("tmp/sample.txt")).unwrap(),
+            b"allowed"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn host_guardian_reclaims_two_real_worker_trees_after_exit_and_signals() {
+    use std::{
+        os::unix::process::ExitStatusExt,
+        process::{Command, Stdio},
+    };
+
+    const MARKER: &str = "HORIZON_CSL_HARDENING_HOST_FIXTURE";
+    if let Some(path) = std::env::var_os(MARKER) {
+        let path = PathBuf::from(path);
+        let mut active = Vec::new();
+        for id in ["first", "second"] {
+            // Both real archives include the process fixture. The second remains ZIP.
+            let mut resolver = opener(&path);
+            let config = config(&[id]);
+            assert!(lookup(&mut resolver, &config, "Tree").is_ok());
+            active.push(resolver);
+        }
+        fs::write(path.join("host-ready"), b"ready").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(25);
+        while !path.join("exit-host").exists() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(active);
+        return;
+    }
+
+    for signal in [
+        None,
+        Some(libc::SIGTERM),
+        Some(libc::SIGKILL),
+        Some(libc::SIGKILL),
+    ] {
+        let instance = root();
+        let path = instance.path();
+        let mut host = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","horizon::runtime::java_security_tests::host_guardian_reclaims_two_real_worker_trees_after_exit_and_signals","--nocapture"])
+            .env(MARKER, path)
+            .stdin(Stdio::null())
+            .spawn().unwrap();
+        let processes = wait_for(Duration::from_secs(12), || {
+            if !path.join("host-ready").exists() {
+                return None;
+            }
+            let trees = workers(path);
+            assert_eq!(trees.len(), 2);
+            let mut all = Vec::new();
+            for tree in trees {
+                for f in ["worker.pid", "parent.pid", "leaf.pid"] {
+                    let pid = fs::read_to_string(tree.join(f)).ok()?.parse().ok()?;
+                    all.push(Identity::capture(pid));
+                }
+            }
+            Some(all)
+        });
+        assert!(processes.iter().all(|process| !process.stopped()));
+        if let Some(signal) = signal {
+            assert_eq!(unsafe { libc::kill(host.id() as i32, signal) }, 0);
+        } else {
+            fs::write(path.join("exit-host"), b"exit").unwrap();
+        }
+        let exit = wait_for(Duration::from_secs(5), || host.try_wait().unwrap());
+        assert_eq!(exit.signal(), signal);
+        assert!(signal.is_some() || exit.success());
+        wait_for(Duration::from_secs(6), || {
+            processes.iter().all(Identity::stopped).then_some(())
+        });
+        println!("host signal {signal:?}: two JVMs and both generations of descendants stopped");
+    }
+}
+
+#[test]
+fn concurrent_migrations_commit_independently_across_crash_and_revocation() {
+    let instance = root();
+    let path = instance.path();
+    let normal = path.join("JavaProviders/first.jar");
+    let cfg = config(&["first", "second"]);
+    for id in ["first", "second"] {
+        approve(path, id, &install(path, id, "one", &normal, &[]).1);
+    }
+
+    let mut resolver = opener(path);
+    assert!(lookup(&mut resolver, &cfg, "Alice").is_ok());
+    let read = |resolver: &mut crate::profile::resolver::Resolver, id: &str| {
+        let index = usize::from(id == "second");
+        resolver.java_provider_resource(&cfg, &cfg.loadlist[index], "fixture/textures.txt")
+    };
+    assert!(read(&mut resolver, "second").is_ok());
+    let old_a = status(&resolver, "first", "generation");
+    let old_b = status(&resolver, "second", "generation");
+    approve(
+        path,
+        "first",
+        &install(
+            path,
+            "first",
+            "crash",
+            &fixtures().join("init-crash.jar"),
+            &[],
+        )
+        .1,
+    );
+    approve(
+        path,
+        "second",
+        &install(
+            path,
+            "second",
+            "two",
+            &fixtures().join("locked.jar"),
+            &[LIB],
+        )
+        .1,
+    );
+    wait_for(Duration::from_secs(8), || {
+        assert!(read(&mut resolver, "first").is_ok());
+        let _ = read(&mut resolver, "second");
+        (status(&resolver, "first", "migration") == "worker_exited"
+            && status(&resolver, "second", "migration") == "committed")
+            .then_some(())
+    });
+    assert_eq!(status(&resolver, "first", "generation"), old_a);
+    assert_ne!(status(&resolver, "second", "generation"), old_b);
+    assert_eq!(status(&resolver, "second", "version"), "two");
+
+    approve(
+        path,
+        "first",
+        &install(
+            path,
+            "first",
+            "three",
+            &fixtures().join("init-timeout.jar"),
+            &[],
+        )
+        .1,
+    );
+    approve(
+        path,
+        "second",
+        &install(path, "second", "three", &normal, &[]).1,
+    );
+    assert!(read(&mut resolver, "first").is_ok());
+    assert_eq!(status(&resolver, "first", "migration"), "checking");
+    fs::remove_file(path.join("JavaProviders/first.json")).unwrap();
+    wait_for(Duration::from_secs(8), || {
+        assert!(read(&mut resolver, "first").is_err());
+        let _ = read(&mut resolver, "second");
+        (status(&resolver, "second", "version") == "three").then_some(())
+    });
+    assert_eq!(status(&resolver, "first", "approval"), "unavailable");
+    assert_eq!(status(&resolver, "second", "migration"), "committed");
+    wait_for(Duration::from_secs(6), || {
+        (workers(path).len() == 1).then_some(())
+    });
+
+    for id in ["first", "second"] {
+        approve(path, id, &install(path, id, "four", &normal, &[]).1);
+    }
+    assert!(read(&mut resolver, "first").is_ok());
+    for id in ["first", "second"] {
+        approve(
+            path,
+            id,
+            &install(path, id, "five", &fixtures().join("locked.jar"), &[LIB]).1,
+        );
+    }
+    wait_for(Duration::from_secs(8), || {
+        let _ = read(&mut resolver, "first");
+        let _ = read(&mut resolver, "second");
+        (status(&resolver, "first", "version") == "five"
+            && status(&resolver, "second", "version") == "five")
+            .then_some(())
+    });
+    assert_ne!(
+        status(&resolver, "first", "generation"),
+        status(&resolver, "second", "generation")
+    );
+    assert_eq!(status(&resolver, "first", "migration"), "committed");
+    assert_eq!(status(&resolver, "second", "migration"), "committed");
+}
+
+#[test]
+fn candidate_exiting_after_health_does_not_replace_a_live_provider() {
+    let instance = root();
+    let path = instance.path();
+    let id = "premature-exit";
+    let worker = fs::read(fixtures().join("faulty-worker.jar")).unwrap();
+    let kit = path.join("JavaWorker");
+    let mut approved: Value =
+        serde_json::from_slice(&fs::read(kit.join("approved.json")).unwrap()).unwrap();
+    fs::write(kit.join("worker.jar"), &worker).unwrap();
+    approved["sha256"][0] = json!(format!("{:x}", Sha256::digest(worker)));
+    fs::write(
+        kit.join("approved.json"),
+        serde_json::to_vec(&approved).unwrap(),
+    )
+    .unwrap();
+
+    let archive = path.join("JavaProviders/first.jar");
+    fs::copy(
+        &archive,
+        path.join("JavaProviders").join(format!("{id}.jar")),
+    )
+    .unwrap();
+    let hash = format!("{:x}", Sha256::digest(fs::read(&archive).unwrap()));
+    approve(path, id, &json!({"schema":1,"format":"jar","sha256":hash}));
+    let cfg = config(&[id]);
+    let mut resolver = opener(path);
+    let read = |resolver: &mut crate::profile::resolver::Resolver| {
+        lookup(resolver, &cfg, "Alice").unwrap().skin.unwrap()
+    };
+    assert_eq!(read(&mut resolver), "https://example.invalid/old.png");
+    let old = status(&resolver, id, "generation");
+    approve(path, id, &install(path, id, "candidate", &archive, &[]).1);
+    assert_eq!(read(&mut resolver), "https://example.invalid/old.png");
+    let (scratch, process) = wait_for(Duration::from_secs(6), || {
+        workers(path).into_iter().find_map(|dir| {
+            let pid = fs::read_to_string(dir.join("health-ok.pid"))
+                .ok()?
+                .parse()
+                .ok()?;
+            Some((dir, Identity::capture(pid)))
+        })
+    });
+    assert!(!process.stopped());
+    fs::write(scratch.join("exit-candidate"), b"exit").unwrap();
+    wait_for(Duration::from_secs(5), || process.stopped().then_some(()));
+
+    wait_for(Duration::from_secs(6), || {
+        assert_eq!(read(&mut resolver), "https://example.invalid/old.png");
+        assert_eq!(status(&resolver, id, "generation"), old);
+        let result = status(&resolver, id, "migration");
+        (result == "unhealthy_candidate" || result == "worker_exited").then_some(())
+    });
+    wait_for(Duration::from_secs(5), || (!scratch.exists()).then_some(()));
+}

@@ -12,6 +12,7 @@ final class SpiSession {
 
     public static void main(String[] args) throws Exception {
         var in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.US_ASCII));
+        int healthChecks = 0;
         while (true) {
             String line = in.readLine();
             if (line == null) return;
@@ -20,8 +21,20 @@ final class SpiSession {
             switch (fields[6]) {
                 case "HELLO" -> send(header + "\tok\t" + (args[2].equals("version") ? "9" : "1") + "\t21");
                 case "REGISTER" -> send(header + "\tok\tRml4dHVyZQ==\t321");
+                case "HEALTH" -> {
+                    send(header + "\tok\tready");
+                    if (args[2].equals("premature-exit") && ++healthChecks == 2) {
+                        java.nio.file.Files.writeString(java.nio.file.Path.of("health-ok.pid"),
+                                Long.toString(ProcessHandle.current().pid()));
+                        while (!java.nio.file.Files.exists(java.nio.file.Path.of("exit-candidate"))) {
+                            Thread.sleep(5);
+                        }
+                        Runtime.getRuntime().halt(75);
+                    }
+                }
                 case "PROFILE" -> {
                     switch (args[2]) {
+                        case "premature-exit" -> send(header + "\tok\taHR0cHM6Ly9leGFtcGxlLmludmFsaWQvb2xkLnBuZw==\t-\t-\t-");
                         case "oversize" -> send("X".repeat(100_000));
                         case "malformed" -> send(header + "\tunknown-status");
                         case "unknown" -> {

@@ -40,6 +40,7 @@ public final class WorkerDemo implements ICustomSkinLoaderPlugin, IProfileLoader
         if (getClass().getResource("/fixture/init-failure") != null) {
             throw new IllegalStateException("fixture initialization failure");
         }
+        if (getClass().getResource("/fixture/init-crash") != null) Runtime.getRuntime().halt(74);
         if (getClass().getResource("/fixture/init-timeout") != null) {
             try {
                 Thread.sleep(java.time.Duration.ofSeconds(30));
@@ -61,6 +62,37 @@ public final class WorkerDemo implements ICustomSkinLoaderPlugin, IProfileLoader
         return left.name.equals(right.name);
     }
 
+    private UserProfile checkFileBoundary() throws Exception {
+        if (!Files.isReadable(Path.of("provider.jar"))
+                || !Class.forName("dependency.LockedHelper").getMethod("prefix").invoke(null)
+                         .equals("https://example.invalid/locked-")) {
+            throw new IllegalStateException("approved components unavailable");
+        }
+        Files.writeString(Path.of("tmp", "sample.txt"), "allowed");
+        for (var path : List.of(
+                Path.of("..", "boundary-private.txt"),
+                Path.of("..", "boundary-private.txt").toAbsolutePath().normalize(),
+                Path.of("..", "sibling-private", "data.txt"),
+                Path.of("tmp", "boundary-link"))) {
+            try {
+                Files.readString(path);
+                throw new IllegalStateException("out-of-scope fixture read succeeded");
+            } catch (java.nio.file.AccessDeniedException denied) {
+                // The kernel rejected a real file open.
+            }
+        }
+        for (var path : List.of(Path.of("..", "boundary-config.json"), Path.of("provider.jar"))) {
+            try (var channel = Files.newByteChannel(path, java.nio.file.StandardOpenOption.WRITE)) {
+                throw new IllegalStateException("out-of-scope fixture write opened");
+            } catch (java.nio.file.AccessDeniedException denied) {
+                // Open fails before a write can affect the fixture.
+            }
+        }
+        var result = new UserProfile();
+        result.skinUrl = "https://example.invalid/files-restricted.png";
+        return result;
+    }
+
     public UserProfile loadProfile(SkinSiteProfile site, GameProfile profile) throws Exception {
         if (!initialized) throw new IllegalStateException("provider was not initialized");
         if (profile.name().equals("Failure")) throw new IllegalStateException("fixture callback failure");
@@ -73,11 +105,13 @@ public final class WorkerDemo implements ICustomSkinLoaderPlugin, IProfileLoader
             if (profile.name().equals("CrashLatch")) Runtime.getRuntime().halt(72);
         }
         if (profile.name().startsWith("Tree")) {
+            Files.writeString(Path.of("worker.pid"),Long.toString(ProcessHandle.current().pid()));
             WorkerChild.launch("parent");
             while (!Files.exists(Path.of("leaf.pid")) || !Files.exists(Path.of("parent.pid"))) Thread.sleep(10);
             if (profile.name().equals("TreeCrash")) { Thread.sleep(350); Runtime.getRuntime().halt(73); }
             if (profile.name().equals("TreeSlow")) Thread.sleep(30_000);
         }
+        if (profile.name().equals("FileProbe")) return checkFileBoundary();
         if (profile.name().equals("Probe")) {
             boolean outside = Files.readString(Path.of("..", "probe.txt")).equals("synthetic probe");
             boolean network;

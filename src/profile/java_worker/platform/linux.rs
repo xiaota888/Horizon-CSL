@@ -1,16 +1,66 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::{guardian, landlock};
 use std::{
     io,
     mem::zeroed,
-    os::unix::process::CommandExt,
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::process::CommandExt,
+    },
+    path::Path,
     process::{Child, Command},
 };
 
-pub(in crate::profile::java_worker) struct Tree;
+pub(in crate::profile::java_worker) struct Tree(Option<OwnedFd>);
+
+pub(in crate::profile::java_worker) struct Liveness(OwnedFd);
+
+impl Liveness {
+    pub fn observe(child: &Child) -> io::Result<Self> {
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(unsafe { OwnedFd::from_raw_fd(fd as i32) }))
+    }
+
+    pub fn alive(&self) -> bool {
+        let mut info: libc::siginfo_t = unsafe { zeroed() };
+        let found = unsafe {
+            libc::waitid(
+                libc::P_PIDFD,
+                self.0.as_raw_fd() as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if found != 0 || unsafe { info.si_pid() } != 0 {
+            return false;
+        }
+        let mut poll = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        unsafe { libc::poll(&mut poll, 1, 0) == 0 }
+    }
+}
 
 impl Tree {
-    pub fn spawn(command: &mut Command, locked: bool) -> io::Result<(Child, Self)> {
-        let filter = filter(locked)?;
+    pub fn spawn(
+        command: &mut Command,
+        locked: bool,
+        restricted: bool,
+        java: &Path,
+        scratch: &Path,
+    ) -> io::Result<(Child, Self)> {
+        let filter = filter(locked || restricted)?;
+        let rules = restricted
+            .then(|| landlock::Rules::prepare(java, scratch))
+            .transpose()?;
+        let (reader, writer) = guardian::pipe()?;
+        let open_max =
+            unsafe { libc::sysconf(libc::_SC_OPEN_MAX) }.clamp(1024, i64::from(i32::MAX)) as i32;
         command.process_group(0);
         // These calls are async-signal-safe. The filter is inherited across exec and fork.
         unsafe {
@@ -24,6 +74,10 @@ impl Tree {
                 {
                     return Err(io::Error::last_os_error());
                 }
+                guardian::start(&reader, open_max)?;
+                if let Some(rules) = &rules {
+                    rules.activate()?;
+                }
                 let program = libc::sock_fprog {
                     len: filter.len() as u16,
                     filter: filter.as_ptr().cast_mut(),
@@ -34,7 +88,8 @@ impl Tree {
                 Ok(())
             });
         }
-        Ok((command.spawn()?, Self))
+        let child = command.spawn()?;
+        Ok((child, Self(Some(writer))))
     }
 
     pub fn exited(&self, child: &mut Child) -> io::Result<bool> {
@@ -53,25 +108,15 @@ impl Tree {
         }
     }
 
-    pub fn terminate(&self, child: &mut Child) {
-        if self
-            .exited(child)
-            .is_err_and(|error| error.raw_os_error() == Some(libc::ECHILD))
-        {
-            // A foreign SIGCHLD handler already reaped the leader. Its ID can be reused.
-            log::warn!(
-                "Java Worker leader was reaped externally; group ownership no longer verifiable"
-            );
-            return;
-        }
-        let status = unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-        if status != 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() != Some(libc::ESRCH) {
-                log::warn!("Java Worker group termination failed: {error}");
-                let _ = child.kill();
+    pub fn terminate(&mut self, child: &mut Child) {
+        // Leave the guardian as a second owner check. Direct cleanup also
+        // works if the guardian has already exited unexpectedly.
+        if self.exited(child).is_ok() {
+            unsafe {
+                libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
             }
         }
+        drop(self.0.take());
         let _ = child.wait();
     }
 }

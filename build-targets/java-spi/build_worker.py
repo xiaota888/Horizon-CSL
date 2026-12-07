@@ -120,6 +120,7 @@ def build_fixtures(output, work, javac, api, classpath):
     for name, extra in (
         ("locked", {"fixture/locked": b"1"}),
         ("init-timeout", {"fixture/init-timeout": b"1"}),
+        ("init-crash", {"fixture/init-crash": b"1"}),
     ):
         pack(output / f"{name}.jar", classes, resources | extra)
     pack(output / "dependency-conflict.jar", locked, {"conflict.txt": b"second class owner"})
