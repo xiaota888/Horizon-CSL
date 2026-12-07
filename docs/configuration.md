@@ -47,7 +47,7 @@ ExtraList 中 `.json` / `.txt` 内容都为单个来源 JSON 对象。按文件�
 
 ## 皮肤站接入与缓存
 
-配置 `CustomSkinAPI` 时，站点应提供实际 API 根地址和玩家 JSON 响应。需要声明式转换时，在 `ProviderPlugins/` 放置 schema 1 描述符，再以 `provider:<id>` 将服务加入 `loadlist`。请分别核对资料字段、可下载的 PNG、名称或 UUID 映射，以及重定向和各槽的来源策略。Plus 使用 POST，并按现行限制处理 `serverAddress`。 [schema 1 示例](provider-plugins-0.2.7.2.md) · [当前兼容说明](compatibility.md)
+配置 `CustomSkinAPI` 时，站点应提供实际 API 根地址和玩家 JSON 响应。需要声明式转换时，在 `ProviderPlugins/` 放置 schema 1 描述符，再以 `provider:<id>` 将服务加入 `loadlist`。请分别核对资料字段、可下载的 PNG、名称或 UUID 映射，以及重定向和各槽的来源策略。Plus 使用 POST，并按现行限制处理 `serverAddress`。 [schema 1 示例](provider-plugins-0.2.7.2.md) · [当前兼容说明](compatibility.md) · [0.3.0 可信 Java Provider](java-worker.md)
 
 关闭实例后，可备份和清理 `caches/horizon-csl/` 中由 Horizon CSL 写入的 HTTP 缓存。自有磁盘 Profile 文件使用 `ProfileCache/horizon-*.json`，同目录的 Java 文件应保留。清理后能否回源取决于当前 Provider 可用性和信任策略。
 

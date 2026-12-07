@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{extensions, providers::{Pool, Prefetch, can_prefetch}};
+use super::{extensions, java_worker, providers::{Pool, Prefetch, can_prefetch}};
 #[path = "java_cache.rs"]
 mod java_cache;
 use super::textures::{Origin, Pixels, Rejection, TextureAccess, Textures};
 use crate::{
-    config::{Config, Source, provider_extension_id},
+    config::{Config, Source, java_provider_id, provider_extension_id},
     error::{Error, Result},
     network::{Http, HttpProof},
     profile::{Model, Profile, Property},
@@ -218,7 +218,8 @@ impl RenderSelection {
 
 // 这些协议在响应内直接指定纹理位置；本地 JSON 仍可引用本地资源。
 fn returns_remote_urls(s: &Source) -> bool {
-    if s.api.eq_ignore_ascii_case("MojangAPI") || provider_extension_id(&s.api).is_some() {
+    if s.api.eq_ignore_ascii_case("MojangAPI") || provider_extension_id(&s.api).is_some()
+        || java_provider_id(&s.api).is_some() {
         return true;
     }
     (s.api.eq_ignore_ascii_case("ElyByAPI") || s.api.eq_ignore_ascii_case("MinecraftCapesAPI"))
@@ -290,6 +291,8 @@ pub struct Resolver {
     cape_requests: Arc<Mutex<HashMap<CapeRequest, Weak<CapeResponse>>>>,
     textures: Arc<Textures>,
     providers: Arc<OnceLock<std::result::Result<Pool, String>>>,
+    java: Arc<java_worker::Registry>,
+    java_task: Option<Arc<AtomicBool>>,
 }
 
 type CapeMetadata = (Arc<[u8]>, Option<HttpProof>);
@@ -417,6 +420,8 @@ impl Resolver {
             cape_requests: self.cape_requests.clone(),
             textures: self.textures.clone(),
             providers: self.providers.clone(),
+            java: self.java.clone(),
+            java_task: self.java_task.clone(),
         }
     }
     pub fn new(root: PathBuf, cancel: Arc<AtomicBool>) -> Result<Self> {
@@ -443,8 +448,32 @@ impl Resolver {
             cape_requests: Default::default(),
             textures: Default::default(),
             providers: Default::default(),
+            java: Default::default(),
+            java_task: None,
         })
     }
+
+    pub(crate) fn use_java_registry(&mut self, java: Arc<java_worker::Registry>, task: Arc<AtomicBool>) {
+        self.java = java;
+        self.java_task = Some(task);
+    }
+
+    fn java_registry(&mut self, config: &Config) -> Arc<java_worker::Registry> {
+        if self.java_task.is_none() {
+            let next = java_worker::Registry::refresh(&self.root, config, &self.java);
+            self.java.retire_missing(&next);
+            self.java = Arc::new(next);
+        }
+        self.java.clone()
+    }
+
+    /// Reads a bounded resource from an enabled, locally approved Java Provider.
+    /// Like Profile resolution, this operation belongs on a background thread.
+    pub fn java_provider_resource(&mut self, config: &Config, source: &Source, path: &str) -> Result<Vec<u8>> {
+        let registry = self.java_registry(config);
+        registry.resource(source, path, self.java_task.as_ref().unwrap_or(&self.cancel))
+    }
+
     pub fn resolve(
         &mut self,
         config: &Config,
@@ -630,7 +659,15 @@ impl Resolver {
             ""
         };
         let plugins = extensions::Registry::load(&self.root, config);
-        let plugin_scope = plugins.scope();
+        let java = self.java_registry(config);
+        let plugin_scope = format!("{}{}", plugins.scope(), java.scope());
+        let fingerprint = |source: &Source| {
+            if java_provider_id(&source.api).is_some() {
+                java.fingerprint(source)
+            } else {
+                plugins.fingerprint(source)
+            }
+        };
         // Partial validation has its own key: never load a pre-0.2.8 or all-valid snapshot
         // for a Property with a rejected slot, even when the surviving URLs are identical.
         let checked_scope = if rejection_key != 0 {
@@ -686,6 +723,9 @@ impl Resolver {
                     };
                 }
             }
+            if java.has_retired() {
+                return Err(Error::Cancelled);
+            }
             if failure.is_none() && profile == cached.profile {
                 let mut restored = false;
                 if disk_enabled && let Some(render) = render.as_deref_mut() {
@@ -727,6 +767,9 @@ impl Resolver {
                 }
             } else if source.api.eq_ignore_ascii_case("legacy") {
                 self.legacy_profile(source, config, name, &mut failure, render.is_none())
+            } else if java_provider_id(&source.api).is_some() {
+                java.profile(source, name, id, self.java_task.as_ref().unwrap_or(&self.cancel))
+                    .map(ProviderProfile::from)
             } else if provider_extension_id(&source.api).is_some() {
                 (|| {
                     source.validate().map_err(Error::Invalid)?;
@@ -789,7 +832,7 @@ impl Resolver {
                     if render.is_none() && returns_remote_urls(source) {
                         filter_remote_slots(&mut next, &policy, &mut failure);
                     }
-                    let Some(source_id) = plugins.fingerprint(source) else {
+                    let Some(source_id) = fingerprint(source) else {
                         continue;
                     };
                     let origins = proofs.map(|profile_proofs| Origin {
@@ -840,7 +883,7 @@ impl Resolver {
                 Err(e) => {
                     if matches!(e, Error::Security(_))
                         && !source.api.eq_ignore_ascii_case("GameProfile")
-                        && let Some(source_id) = plugins.fingerprint(source)
+                        && let Some(source_id) = fingerprint(source)
                         && let Some(render) = render.as_deref_mut()
                     {
                         for rejected in &mut render.denied_access {
@@ -931,6 +974,9 @@ impl Resolver {
                     }
                 }
             }
+        }
+        if java.has_retired() {
+            return Err(Error::Cancelled);
         }
         // Keep verified live Rust state independently of Java compatibility output.
         if !profile.empty() && cache_enabled && failure.is_none() {

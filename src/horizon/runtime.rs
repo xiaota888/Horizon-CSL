@@ -4,7 +4,7 @@ use super::{Identity, Ready, Texture};
 use crate::{
     config::{Config, ConfigStore},
     error::{Error, Result},
-    profile::{Model, resolver::Resolver},
+    profile::{Model, java_worker, resolver::Resolver},
     security::Policy,
 };
 use std::{
@@ -21,6 +21,10 @@ use std::{
 #[cfg(test)]
 #[path = "runtime_regression_tests.rs"]
 mod regression_tests;
+
+#[cfg(all(test, feature = "java-worker-tests"))]
+#[path = "java_worker_tests.rs"]
+mod java_worker_tests;
 
 static ACTIVE: OnceLock<Mutex<Option<Runtime>>> = OnceLock::new();
 static POLICY_FRAME: Mutex<()> = Mutex::new(());
@@ -136,6 +140,7 @@ struct Settings {
     sources: HashSet<[u8; 32]>,
     descriptor_sources: HashMap<[u8; 32], [u8; 32]>,
     descriptor_scope: String,
+    java: Arc<java_worker::Registry>,
     game_profile: bool,
 }
 
@@ -159,6 +164,9 @@ impl Settings {
                 .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
                 .all(|url| policy.validate(url, crate::security::Purpose::Provider).is_ok())
         }).filter_map(|source| {
+            if crate::config::java_provider_id(&source.api).is_some() {
+                return None;
+            }
             let state = registry.state(source);
             let id = source.fingerprint();
             let active = registry.fingerprint(source).or_else(|| {
@@ -180,8 +188,16 @@ impl Settings {
             sources,
             descriptor_sources,
             descriptor_scope: registry.scope(),
+            java: Default::default(),
             game_profile: enabled().any(|source| source.api.eq_ignore_ascii_case("GameProfile")),
         }
+    }
+
+    fn with_java(mut self, java: Arc<java_worker::Registry>) -> Self {
+        self.sources.extend(self.config.loadlist.iter().filter(|source| source.enabled())
+            .filter_map(|source| java.fingerprint(source)));
+        self.java = java;
+        self
     }
 
     fn revalidate(&self, ready: &mut Ready) -> [bool; 3] {
@@ -244,8 +260,12 @@ impl Runtime {
                 worker_update_skull.store(store.current().force_update_skull, Ordering::Release);
                 resolver.clean_on_start(store.current());
                 let registry = crate::profile::extensions::Registry::load(&worker_root, store.current());
+                let mut java = Arc::new(java_worker::Registry::refresh(
+                    &worker_root, store.current(), &Default::default(),
+                ));
                 if let Ok(mut active) = worker_settings.write() {
-                    *active = Some(Arc::new(Settings::with_registry(0, store.current(), &registry, None)));
+                    *active = Some(Arc::new(Settings::with_registry(0, store.current(), &registry, None)
+                        .with_java(java.clone())));
                 }
                 let receiver = Arc::new(Mutex::new(rx));
                 let pool_size = store.current().thread_pool_size;
@@ -276,6 +296,7 @@ impl Runtime {
                                 }
                                 // Shared HTTP/decode flights may have other consumers.
                                 // Skip a retired queued job or drop its completed result.
+                                resolver.use_java_registry(snapshot.java.clone(), job.cancelled.clone());
                                 let Some(answer) =
                                     job.run(|| load(&mut resolver, &snapshot.config, &job.identity))
                                 else {
@@ -331,7 +352,8 @@ impl Runtime {
                         }
                         let registry = crate::profile::extensions::Registry::load(&worker_root, store.current());
                         let scope = registry.scope();
-                        if changed || worker_settings.read().ok()
+                        let next_java = java_worker::Registry::refresh(&worker_root, store.current(), &java);
+                        if changed || java.scope() != next_java.scope() || worker_settings.read().ok()
                             .and_then(|current| current.clone())
                             .is_some_and(|current| current.descriptor_scope != scope)
                         {
@@ -342,13 +364,16 @@ impl Runtime {
                                     Ordering::Release,
                                 );
                                 let generation = active.as_ref().map_or(0, |s| s.generation.wrapping_add(1));
+                                java.retire_missing(&next_java);
+                                java = Arc::new(next_java);
                                 *active = Some(Arc::new(Settings::with_registry(
                                     generation, store.current(), &registry, active.as_deref(),
-                                )));
+                                ).with_java(java.clone())));
                             }
                         }
                     }
                 }
+                java.retire_missing(&Default::default());
             })?;
         Ok(Self {
             root,

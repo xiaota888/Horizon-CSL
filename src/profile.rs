@@ -7,6 +7,8 @@ mod plus_address;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod extensions;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod java_worker;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod resolver;
 #[cfg(not(target_arch = "wasm32"))]
 mod textures;

@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import com.mojang.authlib.GameProfile;
+import customskinloader.config.SkinSiteProfile;
+import customskinloader.loader.ProfileLoader.IProfileLoader;
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.EOFException;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.UUID;
+import java.util.jar.JarFile;
+
+/** Versioned stdin/stdout session for one locally approved Provider. */
+public final class SpiSession implements AutoCloseable {
+    private static final int MAX_COMMAND = 1024;
+    private static final int MAX_RESOURCE = 64 * 1024;
+    private static final String VERSION = "1";
+
+    private enum State { NEW, HELLO, REGISTERED, INITIALIZED, ENABLED, DISABLED, REVOKED, STOPPED }
+
+    private State state = State.NEW;
+    private JarFile archive;
+    private URLClassLoader loader;
+    private IProfileLoader provider;
+    private SkinSiteProfile config;
+
+    public static void main(String[] args) throws IOException {
+        if (args.length != 3 || !args[0].matches("[0-9a-f]{32}") || !args[1].matches("[0-9a-f]{32}")
+                || !args[2].matches("[a-z0-9-]{1,48}")) {
+            throw new IllegalArgumentException("invalid Worker session identifiers");
+        }
+        String identity = String.join("\t", "CSLJ", VERSION, args[0], args[1], args[2]);
+        var output = new BufferedOutputStream(new FileOutputStream(FileDescriptor.out));
+        System.setOut(System.err);
+        try (var input = new BufferedInputStream(System.in); var session = new SpiSession()) {
+            long previous = 0;
+            while (session.state != State.STOPPED) {
+                String line = read(input);
+                if (line == null) break;
+                String[] fields = line.split("\t", -1);
+                if (fields.length < 7 || !String.join("\t", Arrays.copyOf(fields, 5)).equals(identity)
+                        || !fields[5].matches("[1-9][0-9]{0,18}") || !fields[6].matches("[A-Z_]{1,16}")) {
+                    throw new IOException("invalid request envelope or version");
+                }
+                long request = Long.parseLong(fields[5]);
+                if (request <= previous) throw new IOException("duplicate or reordered command");
+                String reply;
+                try {
+                    reply = session.dispatch(fields[6], Arrays.copyOfRange(fields, 7, fields.length), previous);
+                } catch (ProtocolError error) {
+                    reply = error(error.code, error.getMessage());
+                } catch (Exception | LinkageError | java.util.ServiceConfigurationError error) {
+                    // 插件消息可能包含用户数据。协议只返回异常类型及稳定的错误码。
+                    String code = switch (fields[6]) {
+                        case "REGISTER" -> "registration";
+                        case "INIT" -> "initialization";
+                        case "PROFILE" -> "callback";
+                        default -> "worker";
+                    };
+                    reply = error(code, error.getClass().getSimpleName());
+                }
+                previous = request;
+                String header = String.join("\t", Arrays.copyOf(fields, 7));
+                output.write((header + "\t" + reply + "\n").getBytes(StandardCharsets.US_ASCII));
+                output.flush();
+            }
+        }
+    }
+
+    private String dispatch(String op, String[] args, long previous) throws Exception {
+        return switch (op) {
+            case "HELLO" -> {
+                require(State.NEW, args, 1);
+                if (Arrays.stream(args[0].split(",")).noneMatch(VERSION::equals)) {
+                    throw new ProtocolError("version", "no common protocol version");
+                }
+                state = State.HELLO;
+                yield "ok\t" + VERSION + "\t" + Runtime.version().feature();
+            }
+            case "REGISTER" -> {
+                require(State.HELLO, args, 0);
+                Path path = Path.of("provider.jar").toAbsolutePath();
+                archive = SpiWorker.openArchive(path);
+                loader = new URLClassLoader(new URL[] {path.toUri().toURL()}, SpiSession.class.getClassLoader());
+                var registration = SpiWorker.discover(loader);
+                provider = registration.provider();
+                config = registration.config();
+                String name = provider.getName();
+                if (name == null || name.isBlank() || name.getBytes(StandardCharsets.UTF_8).length > 100
+                        || name.chars().anyMatch(Character::isISOControl)) {
+                    throw new ProtocolError("registration", "invalid Provider name");
+                }
+                state = State.REGISTERED;
+                yield "ok\t" + SpiWorker.encode(name) + "\t" + registration.priority();
+            }
+            case "INIT" -> {
+                require(State.REGISTERED, args, 0);
+                provider.init(config);
+                state = State.INITIALIZED;
+                yield "ok";
+            }
+            case "ENABLE" -> {
+                require(State.INITIALIZED, args, 0);
+                state = State.ENABLED;
+                yield "ok";
+            }
+            case "PROFILE" -> {
+                require(State.ENABLED, args, 2);
+                if (!args[0].matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+                        || !args[1].matches("[A-Za-z0-9_]{1,16}")) {
+                    throw new ProtocolError("payload", "invalid GameProfile");
+                }
+                var result = provider.loadProfile(config, new GameProfile(UUID.fromString(args[0]), args[1]));
+                if (result == null) yield "ok\tabsent";
+                yield "ok\t" + String.join("\t", text(result.skinUrl, 8192), text(result.capeUrl, 8192),
+                        text(result.elytraUrl, 8192), text(result.model, 64));
+            }
+            case "RESOURCE" -> {
+                require(State.ENABLED, args, 1);
+                yield resource(args[0]);
+            }
+            case "DISABLE" -> {
+                require(State.ENABLED, args, 0);
+                state = State.DISABLED;
+                yield "ok";
+            }
+            case "REVOKE" -> {
+                require(State.DISABLED, args, 0);
+                close();
+                state = State.REVOKED;
+                yield "ok";
+            }
+            case "SHUTDOWN" -> {
+                require(State.REVOKED, args, 0);
+                state = State.STOPPED;
+                yield "ok";
+            }
+            case "CANCEL" -> {
+                if (args.length != 1 || !args[0].equals(Long.toString(previous))) {
+                    throw new ProtocolError("payload", "unknown request to cancel");
+                }
+                // 该串行 JVM 已完成上一回调才会读取 CANCEL。Rust 可终止仍在执行的 JVM。
+                yield "ok";
+            }
+            default -> throw new ProtocolError("operation", "unknown operation");
+        };
+    }
+
+    private String resource(String name) throws IOException, ProtocolError {
+        if (name.length() > 256 || Arrays.stream(name.split("/", -1))
+                .anyMatch(part -> !part.matches("[A-Za-z0-9._-]+") || part.equals(".") || part.equals(".."))) {
+            throw new ProtocolError("payload", "invalid resource name");
+        }
+        var entry = archive.getJarEntry(name);
+        if (entry == null || entry.isDirectory()) throw new ProtocolError("not_found", "resource absent");
+        try (var input = archive.getInputStream(entry)) {
+            byte[] bytes = input.readNBytes(MAX_RESOURCE + 1);
+            if (bytes.length > MAX_RESOURCE) throw new ProtocolError("limit", "resource too large");
+            return "ok\t" + Base64.getEncoder().encodeToString(bytes);
+        }
+    }
+
+    private void require(State expected, String[] args, int count) throws ProtocolError {
+        if (state != expected) throw new ProtocolError("state", "Provider lifecycle does not permit operation");
+        if (args.length != count) throw new ProtocolError("payload", "unexpected field count");
+    }
+
+    private static String read(BufferedInputStream input) throws IOException {
+        var bytes = new byte[MAX_COMMAND - 1];
+        int length = 0;
+        for (int next; (next = input.read()) != -1;) {
+            if (next == '\n') return new String(bytes, 0, length, StandardCharsets.US_ASCII);
+            if (next > 127 || (next < 32 && next != '\t') || length == bytes.length) {
+                throw new IOException("invalid or oversized request");
+            }
+            bytes[length++] = (byte) next;
+        }
+        if (length != 0) throw new EOFException("incomplete request");
+        return null;
+    }
+
+    private static String text(String value, int limit) throws ProtocolError {
+        if (value != null && (value.length() > limit || value.getBytes(StandardCharsets.UTF_8).length > limit)) {
+            throw new ProtocolError("limit", "Provider field exceeds protocol limit");
+        }
+        return SpiWorker.encode(value);
+    }
+
+    private static String error(String code, String detail) {
+        return "error\t" + code + "\t" + SpiWorker.encode(detail);
+    }
+
+    @Override
+    public void close() throws IOException {
+        provider = null;
+        config = null;
+        try {
+            if (loader != null) loader.close();
+        } finally {
+            loader = null;
+            if (archive != null) {
+                try {
+                    archive.close();
+                } finally {
+                    archive = null;
+                }
+            }
+        }
+    }
+
+    private static final class ProtocolError extends Exception {
+        private final String code;
+
+        private ProtocolError(String code, String detail) {
+            super(detail);
+            this.code = code;
+        }
+    }
+}

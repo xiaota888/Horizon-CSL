@@ -192,7 +192,15 @@ fn normalize_string(value: &mut Value, key: &str, coerce: bool) -> Result<(), St
 }
 
 pub(crate) fn provider_extension_id(kind: &str) -> Option<&str> {
-    let id = kind.strip_prefix("provider:")?;
+    extension_id(kind, "provider:")
+}
+
+pub(crate) fn java_provider_id(kind: &str) -> Option<&str> {
+    extension_id(kind, "java-provider:")
+}
+
+fn extension_id<'a>(kind: &'a str, prefix: &str) -> Option<&'a str> {
+    let id = kind.strip_prefix(prefix)?;
     (!id.is_empty()
         && id.len() <= 48
         && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
@@ -278,6 +286,11 @@ impl Source {
                 .unwrap_or(true)
     }
     pub fn validate(&self) -> Result<(), String> {
+        if self.api.starts_with("java-provider:") {
+            return java_provider_id(&self.api)
+                .map(|_| ())
+                .ok_or_else(|| format!("来源 {} 的 Java Provider 标识无效", self.name));
+        }
         if self.api.starts_with("provider:") {
             return if provider_extension_id(&self.api).is_some()
                 && self.text("root").is_some_and(|root| root.starts_with("https://") || root.starts_with("http://"))

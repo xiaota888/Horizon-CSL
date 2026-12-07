@@ -39,12 +39,7 @@ public final class SpiWorker {
         Path snapshot = Files.createTempFile(Path.of(args[1]), "spi-", ".jar");
         try {
             Files.write(snapshot, archive);
-            try (JarFile jar = new JarFile(snapshot.toFile())) {
-                var manifest = jar.getManifest();
-                if (manifest != null && manifest.getMainAttributes().getValue("Class-Path") != null) {
-                    throw new IllegalArgumentException("implicit manifest dependencies are unsupported");
-                }
-            }
+            openArchive(snapshot).close();
             try (var loader = new URLClassLoader(new URL[] {snapshot.toUri().toURL()},
                     SpiWorker.class.getClassLoader())) {
                 invoke(loader, identity);
@@ -54,7 +49,24 @@ public final class SpiWorker {
         }
     }
 
-    private static void invoke(URLClassLoader loader, GameProfile identity) throws Exception {
+    static JarFile openArchive(Path path) throws Exception {
+        var jar = new JarFile(path.toFile());
+        try {
+            var manifest = jar.getManifest();
+            if (manifest != null && manifest.getMainAttributes().getValue("Class-Path") != null) {
+                throw new IllegalArgumentException("implicit manifest dependencies are unsupported");
+            }
+            return jar;
+        } catch (Exception error) {
+            jar.close();
+            throw error;
+        }
+    }
+
+    record Registration(customskinloader.loader.ProfileLoader.IProfileLoader provider,
+                        SkinSiteProfile config, int priority) {}
+
+    static Registration discover(URLClassLoader loader) {
         var providers = ServiceLoader.load(ICustomSkinLoaderPlugin.class, loader).stream()
                 .filter(provider -> provider.type().getClassLoader() == loader)
                 .toList();
@@ -69,6 +81,13 @@ public final class SpiWorker {
         var config = new SkinSiteProfile();
         config.name = defaults.getName();
         defaults.updateSkinSiteProfile(config);
+        return new Registration(provider, config, defaults.getPriority());
+    }
+
+    private static void invoke(URLClassLoader loader, GameProfile identity) throws Exception {
+        var registration = discover(loader);
+        var provider = registration.provider();
+        var config = registration.config();
         provider.init(config);
         var result = provider.loadProfile(config, identity);
         if (result == null) {
@@ -76,11 +95,11 @@ public final class SpiWorker {
             return;
         }
         System.out.printf("SPI1\tok\t%s\t%d\t%s\t%s\t%s\t%s\t%s%n",
-                encode(provider.getName()), defaults.getPriority(), encode(config.type),
+                encode(provider.getName()), registration.priority(), encode(config.type),
                 encode(result.skinUrl), encode(result.capeUrl), encode(result.elytraUrl), encode(result.model));
     }
 
-    private static String encode(String value) {
+    static String encode(String value) {
         return value == null ? "-" : Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
     }
 }
