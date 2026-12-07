@@ -62,7 +62,7 @@ public class PluginLoader { public static final ICustomSkinLoaderPlugin[] PLUGIN
            java / "customskinloader/loader/ProfileLoader.java",
            java / "customskinloader/profile/UserProfile.java",
            *(work / file for file in stubs), fixture / "SpiWorker.java"])
-    check(["javac", "-encoding", "UTF-8", "-cp", classpath, "-d", extension, fixture / "WorkerDemo.java"])
+    check(["javac", "-encoding", "UTF-8", "-cp", classpath, "-d", extension, fixture / "WorkerDemo.java", fixture / "WorkerChild.java"])
 
     def invoke(archive, player, digest, timeout=10):
         return run(["java", "-Xmx64m", "-Djava.io.tmpdir=" + str(work), "-cp", classpath, "SpiWorker", "1",

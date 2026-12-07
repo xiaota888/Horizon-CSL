@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{JARS, Lease, POLL, Plan, Request, WorkerId, protocol};
+use super::{JARS, Lease, POLL, Plan, Request, WorkerId, migration, platform::Tree, protocol};
 use crate::error::{Error, Result};
 use std::{
     fs,
@@ -29,6 +29,10 @@ pub(super) fn supervise(lease: &Lease, plan: &Plan, requests: Receiver<Request>)
             Err(RecvTimeoutError::Timeout) => {
                 if session.as_mut().is_some_and(Session::exited) {
                     session = None;
+                    let mut status = migration::lock(&lease.status);
+                    status.state = Some("exited");
+                    status.error = Some("worker_exited");
+                    status.worker = None;
                     retry_at = Instant::now() + RETRY_DELAY;
                 }
                 continue;
@@ -64,10 +68,12 @@ pub(super) fn supervise(lease: &Lease, plan: &Plan, requests: Receiver<Request>)
             Ok(protocol::Reply::Error { code, .. }) if code == "not_found" => Err(Error::NotFound),
             Ok(protocol::Reply::Error { code, detail }) => {
                 let worker = session.as_ref().expect("a live session");
-                Err(Error::Network(format!(
+                let error = Error::Network(format!(
                     "Java Provider {} Worker {} request {} {}: {code}: {detail}",
                     lease.id, worker.id, worker.request_id, request.op
-                )))
+                ));
+                lease.failed(&error);
+                Err(error)
             }
             Err(error) => {
                 if let Some(mut worker) = session.take() {
@@ -77,6 +83,10 @@ pub(super) fn supervise(lease: &Lease, plan: &Plan, requests: Receiver<Request>)
                         worker.cancel(lease);
                     }
                 }
+                lease.failed(&error);
+                let mut status = migration::lock(&lease.status);
+                status.state = Some("cooldown");
+                status.worker = None;
                 retry_at = Instant::now() + RETRY_DELAY;
                 Err(error)
             }
@@ -88,6 +98,9 @@ pub(super) fn supervise(lease: &Lease, plan: &Plan, requests: Receiver<Request>)
     if let Some(mut worker) = session {
         worker.shutdown(lease);
     }
+    let mut status = migration::lock(&lease.status);
+    status.state = Some("stopped");
+    status.worker = None;
 }
 
 struct Scratch(PathBuf);
@@ -116,10 +129,11 @@ impl Drop for Scratch {
 }
 
 struct Session {
-    // Dropped after the JVM is reaped and the reader has closed its pipe.
+    // Removed after the supervised tree is terminated.
     _scratch: Scratch,
     id: WorkerId,
     child: Child,
+    tree: Tree,
     stdin: Option<ChildStdin>,
     frames: Option<Receiver<Result<String>>>,
     reader: Option<thread::JoinHandle<()>>,
@@ -136,12 +150,15 @@ impl Session {
         }
         plan.archive
             .snapshot(&plan.root, &scratch.0.join("provider.jar"))?;
+        for (index, (_, artifact)) in plan.dependencies.iter().enumerate() {
+            artifact.snapshot(&plan.root, &scratch.0.join(format!("dep-{index}.jar")))?;
+        }
         let java = java_command()?;
         let classpath = std::env::join_paths(JARS.iter().map(Path::new))
             .map_err(|e| Error::Invalid(e.to_string()))?;
         let mut cmd = Command::new(java);
         cmd.current_dir(&scratch.0)
-            .args(["-Xmx64m", "-Djava.io.tmpdir=.", "-cp"])
+            .args(["-Xmx64m", "-XX:ActiveProcessorCount=2", "-XX:+UseSerialGC", "-Djava.io.tmpdir=.", "-cp"])
             .arg(classpath)
             .arg("SpiSession")
             .arg(id.to_string())
@@ -153,16 +170,17 @@ impl Session {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW for a GUI launcher.
-        }
-        let child = cmd.spawn()?;
+        let (child, tree) = Tree::spawn(&mut cmd, plan.schema == 2).map_err(|error| {
+            Error::Network(format!(
+                "Worker isolation/startup failed ({:?})",
+                error.raw_os_error()
+            ))
+        })?;
         let mut worker = Self {
             _scratch: scratch,
             id,
             child,
+            tree,
             stdin: None,
             frames: None,
             reader: None,
@@ -199,8 +217,22 @@ impl Session {
     }
 
     fn launch(lease: &Lease, plan: &Plan, cancelled: &AtomicBool) -> Result<Self> {
+        migration::lock(&lease.status).state = Some("starting");
         let mut worker = Self::spawn(lease, plan)
             .map_err(|e| Error::Network(format!("Java Provider {} launch: {e}", lease.id)))?;
+        {
+            let mut status = migration::lock(&lease.status);
+            status.worker = Some(worker.id.to_string());
+            status.started = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs());
+            status.isolation = Some(if cfg!(windows) || cfg!(target_os = "linux") {
+                "basic"
+            } else {
+                "unisolated"
+            });
+        }
         let start = (|| {
             let hello = worker.control(
                 lease,
@@ -214,8 +246,18 @@ impl Session {
                     "unsupported Java Worker IPC or JDK (requires JDK 21)".into(),
                 ));
             }
-            let registered =
-                worker.control(lease, "REGISTER", &[], INIT_TIMEOUT, Some(cancelled))?;
+            let register_args = if plan.schema == 2 {
+                vec!["locked".into(), plan.dependencies.len().to_string()]
+            } else {
+                Vec::new()
+            };
+            let registered = worker.control(
+                lease,
+                "REGISTER",
+                &register_args,
+                INIT_TIMEOUT,
+                Some(cancelled),
+            )?;
             if !matches!(registered.as_slice(), [name, priority] if
                 protocol::decode_text(name, 100).is_ok_and(|name| name.is_some_and(|name| {
                     !name.trim().is_empty() && !name.chars().any(char::is_control)
@@ -227,6 +269,13 @@ impl Session {
             }
             worker.control(lease, "INIT", &[], INIT_TIMEOUT, Some(cancelled))?;
             worker.control(lease, "ENABLE", &[], HELLO_TIMEOUT, Some(cancelled))?;
+            if plan.schema == 2 {
+                let health =
+                    worker.control(lease, "HEALTH", &[], HELLO_TIMEOUT, Some(cancelled))?;
+                if health != ["ready"] {
+                    return Err(Error::Invalid("invalid Worker health response".into()));
+                }
+            }
             Ok(())
         })();
         if let Err(error) = start {
@@ -235,17 +284,15 @@ impl Session {
             }
             return Err(error);
         }
+        migration::lock(&lease.status).state = Some("running");
         Ok(worker)
     }
 
     fn exited(&mut self) -> bool {
-        match self.child.try_wait() {
-            Ok(None) => false,
-            result => {
-                log::debug!("Java Worker {} exited: {result:?}", self.id);
-                true
-            }
-        }
+        self.tree.exited(&mut self.child).unwrap_or_else(|error| {
+            log::warn!("Java Worker {} process status failure: {error}", self.id);
+            true
+        })
     }
 
     fn control(
@@ -321,12 +368,10 @@ impl Session {
                         .map_err(|e| self.failure(lease, op, &e.to_string()));
                 }
                 Err(RecvTimeoutError::Disconnected) => {
-                    let status = self.child.try_wait().ok().flatten();
-                    return Err(self.failure(
-                        lease,
-                        op,
-                        &format!("Worker stdout closed; exit {status:?}"),
-                    ));
+                    return Err(self.failure(lease, op, "Worker stdout closed"));
+                }
+                Err(RecvTimeoutError::Timeout) if self.exited() => {
+                    return Err(self.failure(lease, op, "Worker stdout closed or process exited"));
                 }
                 Err(RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
                     self.timed_out = true;
@@ -353,7 +398,7 @@ impl Session {
                 .is_ok()
         {
             let deadline = Instant::now() + STOP_TIMEOUT;
-            while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            while !self.exited() && Instant::now() < deadline {
                 thread::sleep(POLL);
             }
         }
@@ -363,10 +408,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         drop(self.stdin.take());
-        if !matches!(self.child.try_wait(), Ok(Some(_))) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
+        self.tree.terminate(&mut self.child);
         drop(self.frames.take());
         if let Some(reader) = self.reader.take() {
             // A trusted provider might accidentally leave an inherited stdout handle open

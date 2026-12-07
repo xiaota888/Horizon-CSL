@@ -94,7 +94,7 @@ def build_fixtures(output, work, javac, api, classpath):
     classes = work / "provider"
     classes.mkdir()
     run(javac, "--release", "21", "-encoding", "UTF-8", "-cp", os.pathsep.join((str(api), classpath)),
-        "-d", classes, HERE / "WorkerDemo.java")
+        "-d", classes, HERE / "WorkerDemo.java", HERE / "WorkerChild.java")
     providers = output / "JavaProviders"
     providers.mkdir(exist_ok=True)
     resources = {SERVICE: b"fixture.WorkerDemo\nfixture.WorkerDemo\n",
@@ -113,6 +113,16 @@ def build_fixtures(output, work, javac, api, classpath):
         pack(archive, classes, resources | overrides)
         write_json(providers / f"{id}.json", {"schema": 1, "format": suffix, "sha256": sha(archive)})
         print(f"{sha(archive)}  JavaProviders/{archive.name}")
+    locked = work / "locked"
+    locked.mkdir()
+    run(javac, "--release", "21", "-d", locked, HERE / "LockedHelper.java")
+    pack(output / "locked-dependency.jar", locked)
+    for name, extra in (
+        ("locked", {"fixture/locked": b"1"}),
+        ("init-timeout", {"fixture/init-timeout": b"1"}),
+    ):
+        pack(output / f"{name}.jar", classes, resources | extra)
+    pack(output / "dependency-conflict.jar", locked, {"conflict.txt": b"second class owner"})
     fault = work / "fault"
     fault.mkdir()
     run(javac, "--release", "21", "-d", fault, HERE / "FaultySession.java")

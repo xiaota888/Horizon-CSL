@@ -467,6 +467,11 @@ impl Resolver {
         self.java.clone()
     }
 
+    /// Returns sanitized Java Provider status for this resolver.
+    pub fn java_provider_status(&self) -> serde_json::Value {
+        self.java.diagnostics()
+    }
+
     /// Reads a bounded resource from an enabled, locally approved Java Provider.
     /// Like Profile resolution, this operation belongs on a background thread.
     pub fn java_provider_resource(&mut self, config: &Config, source: &Source, path: &str) -> Result<Vec<u8>> {

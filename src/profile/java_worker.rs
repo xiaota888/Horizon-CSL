@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Locally approved Java providers. Rust owns registration, revocation and publication.
+mod migration;
+mod platform;
 mod process;
 mod protocol;
 
@@ -11,11 +13,11 @@ use crate::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError, SyncSender, TrySendError},
     },
@@ -39,6 +41,17 @@ struct Approval {
     schema: u32,
     format: String,
     sha256: String,
+    version: Option<String>,
+    #[serde(default)]
+    dependencies: Vec<Dependency>,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Dependency {
+    id: String,
+    version: String,
+    sha256: String,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -61,6 +74,9 @@ struct Plan {
     source: [u8; 32],
     runtime: [Artifact; JARS.len()],
     archive: Artifact,
+    schema: u32,
+    version: Option<String>,
+    dependencies: Vec<(Dependency, Artifact)>,
 }
 
 impl Artifact {
@@ -102,6 +118,46 @@ impl Artifact {
     }
 }
 
+fn valid_label(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && !value.ends_with('.')
+        && !matches!(
+            value
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_uppercase()
+                .as_str(),
+            "CON"
+                | "PRN"
+                | "AUX"
+                | "NUL"
+                | "COM1"
+                | "COM2"
+                | "COM3"
+                | "COM4"
+                | "COM5"
+                | "COM6"
+                | "COM7"
+                | "COM8"
+                | "COM9"
+                | "LPT1"
+                | "LPT2"
+                | "LPT3"
+                | "LPT4"
+                | "LPT5"
+                | "LPT6"
+                | "LPT7"
+                | "LPT8"
+                | "LPT9"
+        )
+}
+
 impl Plan {
     fn load(root: &Path, id: &str, source: &Source, kit: &Kit) -> Result<Self> {
         let approval: Approval = serde_json::from_slice(&super::resolver::local(
@@ -109,9 +165,85 @@ impl Plan {
             &format!("JavaProviders/{id}.json"),
             4096,
         )?)?;
-        if approval.schema != 1 || !matches!(approval.format.as_str(), "jar" | "zip") {
+        if !matches!(approval.schema, 1 | 2) || !matches!(approval.format.as_str(), "jar" | "zip") {
             return Err(Error::Invalid("unsupported Java Provider approval".into()));
         }
+        let mut seen = BTreeSet::new();
+        let mut digests = BTreeSet::from([approval.sha256.as_str()]);
+        let mut dependencies = Vec::new();
+        let archive_path = match (approval.schema, &approval.version) {
+            (1, None) if approval.dependencies.is_empty() => {
+                format!("JavaProviders/{id}.{}", approval.format)
+            }
+            (2, Some(version)) if valid_label(version) && approval.dependencies.len() <= 8 => {
+                let directory = format!("JavaProviders/{id}/{version}");
+                let installed_path = root.join(&directory);
+                if installed_path.canonicalize()? != installed_path {
+                    return Err(Error::Security(
+                        "Java Provider version directory must be an instance-local directory"
+                            .into(),
+                    ));
+                }
+                let archive = format!("{directory}/provider.{}", approval.format);
+                for dependency in &approval.dependencies {
+                    if !valid_label(&dependency.id) || !valid_label(&dependency.version) {
+                        return Err(Error::Invalid(
+                            "invalid Java dependency identity or version".into(),
+                        ));
+                    }
+                    if !seen.insert(dependency.id.to_ascii_lowercase()) {
+                        return Err(Error::Invalid(
+                            "duplicate or conflicting Java dependency ID".into(),
+                        ));
+                    }
+                    if !digests.insert(&dependency.sha256) {
+                        return Err(Error::Invalid("duplicate Java dependency digest".into()));
+                    }
+                    let path = format!("{directory}/{}.jar", dependency.sha256);
+                    let artifact =
+                        Artifact::new(root, path, dependency.sha256.clone()).map_err(|error| {
+                            Error::Invalid(format!(
+                                "dependency {} unavailable: {error}",
+                                dependency.id
+                            ))
+                        })?;
+                    dependencies.push(artifact);
+                }
+                let expected: BTreeSet<_> = std::iter::once(&archive)
+                    .chain(dependencies.iter().map(|entry| &entry.path))
+                    .filter_map(|path| Path::new(path).file_name())
+                    .collect();
+                let installed = fs::read_dir(root.join(directory))?
+                    .map(|entry| {
+                        let entry = entry?;
+                        if !entry.file_type()?.is_file()
+                            || entry.path().canonicalize()? != entry.path()
+                        {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                "expected a regular locked artifact",
+                            ));
+                        }
+                        Ok(entry.file_name())
+                    })
+                    .collect::<std::io::Result<BTreeSet<_>>>()?;
+                if !installed
+                    .iter()
+                    .map(|entry| entry.as_os_str())
+                    .eq(expected.into_iter())
+                {
+                    return Err(Error::Security(
+                        "Java Provider version directory differs from its lock".into(),
+                    ));
+                }
+                archive
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "invalid Java Provider lock schema, version or dependency count".into(),
+                ));
+            }
+        };
         let [worker, authlib, guava, commons] = JARS;
         let artifact = |name: &str, index: usize| {
             Artifact::new(
@@ -129,17 +261,23 @@ impl Plan {
                 artifact(guava, 2)?,
                 artifact(commons, 3)?,
             ],
-            archive: Artifact::new(
-                root,
-                format!("JavaProviders/{id}.{}", approval.format),
-                approval.sha256,
-            )?,
+            archive: Artifact::new(root, archive_path, approval.sha256)?,
+            schema: approval.schema,
+            version: approval.version,
+            dependencies: approval
+                .dependencies
+                .into_iter()
+                .zip(dependencies)
+                .collect(),
         })
     }
 }
 
 #[derive(Default)]
-pub(crate) struct Registry(BTreeMap<String, Arc<Provider>>);
+pub(crate) struct Registry(
+    BTreeMap<String, Arc<Provider>>,
+    Arc<Mutex<migration::Updates>>,
+);
 
 impl Registry {
     pub(crate) fn refresh(root: &Path, config: &Config, previous: &Self) -> Self {
@@ -157,34 +295,63 @@ impl Registry {
         };
         let kit = super::resolver::local(&root, "JavaWorker/approved.json", 4096)
             .and_then(|bytes| serde_json::from_slice::<Kit>(&bytes).map_err(Error::from));
-        let Ok(kit @ Kit { schema: 1, .. }) = kit else {
-            return Self::default();
-        };
+        let kit = kit.ok().filter(|kit| kit.schema == 1);
         let mut seen = std::collections::HashSet::new();
         let mut result = BTreeMap::new();
+        let mut updates = migration::lock(&previous.1);
+        let mut configured = BTreeSet::new();
         for (id, source) in sources {
-            if !seen.insert(id) || result.len() == MAX_PROVIDERS {
+            if seen.len() == MAX_PROVIDERS || !seen.insert(id.to_ascii_lowercase()) {
                 continue;
             }
-            let plan = match Plan::load(&root, id, source, &kit) {
+            configured.insert(id.to_owned());
+            let Some(kit) = &kit else {
+                updates.clear_candidate(id);
+                updates.note(id, "worker_approval_unavailable");
+                continue;
+            };
+            let current = previous.0.get(id).filter(|entry| {
+                entry.plan.root == root
+                    && entry.plan.source == source.fingerprint()
+                    && entry.lease.active()
+            });
+            if !root.join(format!("JavaProviders/{id}.json")).exists() {
+                updates.clear_candidate(id);
+                updates.note(id, "approval_removed");
+                continue;
+            }
+            let plan = match Plan::load(&root, id, source, kit) {
                 Ok(plan) => plan,
                 Err(error) => {
-                    log::debug!("Java Provider {id} unavailable: {error}");
+                    updates.clear_candidate(id);
+                    updates.note(id, migration::error_code(&error));
+                    if let Some(old) = current.filter(|entry| entry.plan.schema == 2) {
+                        result.insert(id.into(), old.clone());
+                    }
                     continue;
                 }
             };
-            let entry = previous
-                .0
-                .get(id)
-                .filter(|entry| entry.plan.as_ref() == &plan && entry.lease.active())
-                .cloned()
-                .unwrap_or_else(|| Arc::new(Provider::new(id, plan)));
+            let entry = match current {
+                Some(old) if old.plan.as_ref() == &plan => {
+                    updates.clear_candidate(id);
+                    old.clone()
+                }
+                Some(old) if plan.schema == 2 => updates.select(id, old, plan),
+                _ => {
+                    updates.clear_candidate(id);
+                    updates.note(id, "approved");
+                    Arc::new(Provider::new(id, plan))
+                }
+            };
             result.insert(id.into(), entry);
         }
-        Self(result)
+        updates.retain(&configured);
+        drop(updates);
+        Self(result, previous.1.clone())
     }
 
     pub(crate) fn retire_missing(&self, next: &Self) {
+        let mut updates = migration::lock(&self.1);
         for (id, entry) in &self.0 {
             if next
                 .0
@@ -192,8 +359,66 @@ impl Registry {
                 .is_none_or(|current| !Arc::ptr_eq(entry, current))
             {
                 entry.lease.revoked.store(true, Ordering::Release);
+                let replacement = next.0.contains_key(id);
+                let reason = if replacement {
+                    "version_replaced"
+                } else {
+                    "approval_or_source_removed"
+                };
+                migration::lock(&entry.lease.status).revocation = Some(reason);
+                if replacement {
+                    updates.note(id, "committed");
+                    if let Some(active) = next.0.get(id) {
+                        migration::lock(&active.lease.status).revocation = Some(reason);
+                    }
+                } else {
+                    updates.clear_candidate(id);
+                    if updates.outcome(id) != "none" {
+                        updates.note(id, "revoked");
+                    }
+                }
             }
         }
+        if next.0.is_empty() && !Arc::ptr_eq(&self.1, &next.1) {
+            updates.retain(&BTreeSet::new());
+        }
+    }
+
+    pub(crate) fn diagnostics(&self) -> serde_json::Value {
+        let updates = migration::lock(&self.1);
+        let mut rows = Vec::new();
+        for (id, provider) in &self.0 {
+            let status = migration::lock(&provider.lease.status);
+            let plan = &provider.plan;
+            rows.push(serde_json::json!({
+                "providerId": id,
+                "archiveSha256": plan.archive.digest,
+                "lockSchema": plan.schema,
+                "version": plan.version,
+                "dependencies": plan.dependencies.iter().map(|(dependency, _)| serde_json::json!({
+                    "id":dependency.id,"version":dependency.version,"sha256":dependency.sha256
+                })).collect::<Vec<_>>(),
+                "generation": provider.lease.generation.to_string(),
+                "workerId": status.worker,
+                "approval": if provider.lease.active() { "approved" } else { "revoked" },
+                "isolation": status.isolation,
+                "workerState": status.state,
+                "lastError": status.error,
+                "lastStartUnixSeconds": status.started,
+                "lastRevocation": status.revocation,
+                "migration": updates.outcome(id),
+            }));
+        }
+        for id in updates.ids() {
+            if !self.0.contains_key(id) {
+                let outcome = updates.outcome(id);
+                rows.push(serde_json::json!({
+                    "providerId": id, "approval": "unavailable", "migration": outcome,
+                    "lastRevocation": (outcome == "revoked").then_some("approval_or_source_removed"),
+                }));
+            }
+        }
+        serde_json::Value::Array(rows)
     }
 
     pub(crate) fn scope(&self) -> String {
@@ -293,9 +518,28 @@ struct Lease {
     id: String,
     generation: WorkerId,
     revoked: AtomicBool,
+    status: Mutex<WorkerStatus>,
+}
+
+#[derive(Default)]
+struct WorkerStatus {
+    worker: Option<String>,
+    isolation: Option<&'static str>,
+    state: Option<&'static str>,
+    error: Option<&'static str>,
+    started: Option<u64>,
+    revocation: Option<&'static str>,
 }
 
 impl Lease {
+    fn running(&self) -> bool {
+        self.active() && migration::lock(&self.status).state == Some("running")
+    }
+
+    fn failed(&self, error: &Error) {
+        migration::lock(&self.status).error = Some(migration::error_code(error));
+    }
+
     fn active(&self) -> bool {
         !self.revoked.load(Ordering::Acquire)
     }
@@ -337,6 +581,10 @@ impl Provider {
                 id: id.into(),
                 generation,
                 revoked: AtomicBool::new(false),
+                status: Mutex::new(WorkerStatus {
+                    state: Some("idle"),
+                    ..Default::default()
+                }),
             }),
             fingerprint: hash.finalize().into(),
             busy: Arc::new(AtomicBool::new(false)),

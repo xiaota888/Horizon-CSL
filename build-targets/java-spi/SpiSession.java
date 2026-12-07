@@ -14,8 +14,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.UUID;
 import java.util.jar.JarFile;
+import java.util.zip.ZipEntry;
 
 /** Versioned stdin/stdout session for one locally approved Provider. */
 public final class SpiSession implements AutoCloseable {
@@ -85,10 +88,13 @@ public final class SpiSession implements AutoCloseable {
                 yield "ok\t" + VERSION + "\t" + Runtime.version().feature();
             }
             case "REGISTER" -> {
-                require(State.HELLO, args, 0);
+                boolean locked = args.length == 2 && args[0].equals("locked") && args[1].matches("[0-8]");
+                require(State.HELLO, args, locked ? 2 : 0);
                 Path path = Path.of("provider.jar").toAbsolutePath();
                 archive = SpiWorker.openArchive(path);
-                loader = new URLClassLoader(new URL[] {path.toUri().toURL()}, SpiSession.class.getClassLoader());
+                URL[] classpath = locked ? lockedClasspath(path, Integer.parseInt(args[1]))
+                                         : new URL[] {path.toUri().toURL()};
+                loader = new URLClassLoader(classpath, SpiSession.class.getClassLoader());
                 var registration = SpiWorker.discover(loader);
                 provider = registration.provider();
                 config = registration.config();
@@ -110,6 +116,10 @@ public final class SpiSession implements AutoCloseable {
                 require(State.INITIALIZED, args, 0);
                 state = State.ENABLED;
                 yield "ok";
+            }
+            case "HEALTH" -> {
+                require(State.ENABLED, args, 0);
+                yield "ok\tready";
             }
             case "PROFILE" -> {
                 require(State.ENABLED, args, 2);
@@ -151,6 +161,48 @@ public final class SpiSession implements AutoCloseable {
             }
             default -> throw new ProtocolError("operation", "unknown operation");
         };
+    }
+
+    private static URL[] lockedClasspath(Path primary, int dependencies) throws Exception {
+        var paths = new ArrayList<Path>();
+        paths.add(primary);
+        for (int n = 0; n < dependencies; n++) paths.add(Path.of("dep-" + n + ".jar").toAbsolutePath());
+        var owners = new HashSet<String>();
+        for (String file : new String[] {"worker.jar", "authlib.jar", "guava.jar", "commons-lang3.jar"}) {
+            // Game runtime JARs may share internal metadata. Reserve their classes
+            // so providers cannot shadow the approved parent classpath.
+            owners.addAll(classes(Path.of(file)));
+        }
+        var urls = new URL[paths.size()];
+        for (int n = 0; n < paths.size(); n++) {
+            for (String name : classes(paths.get(n))) {
+                if (!owners.add(name)) {
+                    throw new ProtocolError("dependency_conflict", "duplicate class across the locked classpath");
+                }
+            }
+            urls[n] = paths.get(n).toUri().toURL();
+        }
+        return urls;
+    }
+
+    private static HashSet<String> classes(Path path) throws Exception {
+        var logical = new HashSet<String>();
+        var raw = new HashSet<String>();
+        try (var jar = SpiWorker.openArchive(path)) {
+            if (jar.size() > 30_000) throw new ProtocolError("limit", "too many ZIP entries");
+            var entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (name.length() > 512 || !raw.add(name)) {
+                    throw new ProtocolError("dependency_conflict", "oversized or duplicate ZIP entry");
+                }
+                if (!name.endsWith(".class")) continue;
+                name = name.replaceFirst("^META-INF/versions/[0-9]+/", "");
+                if (!name.equals("module-info.class")) logical.add(name);
+            }
+        }
+        return logical;
     }
 
     private String resource(String name) throws IOException, ProtocolError {

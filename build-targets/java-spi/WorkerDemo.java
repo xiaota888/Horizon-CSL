@@ -40,6 +40,20 @@ public final class WorkerDemo implements ICustomSkinLoaderPlugin, IProfileLoader
         if (getClass().getResource("/fixture/init-failure") != null) {
             throw new IllegalStateException("fixture initialization failure");
         }
+        if (getClass().getResource("/fixture/init-timeout") != null) {
+            try {
+                Thread.sleep(java.time.Duration.ofSeconds(30));
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        if (getClass().getResource("/fixture/locked") != null) {
+            try {
+                Class.forName("dependency.LockedHelper");
+            } catch (ClassNotFoundException error) {
+                throw new IllegalStateException("fixture locked helper is missing", error);
+            }
+        }
         initialized = true;
     }
 
@@ -58,6 +72,34 @@ public final class WorkerDemo implements ICustomSkinLoaderPlugin, IProfileLoader
             while (!Files.exists(Path.of("release-callback"))) Thread.sleep(5);
             if (profile.name().equals("CrashLatch")) Runtime.getRuntime().halt(72);
         }
+        if (profile.name().startsWith("Tree")) {
+            WorkerChild.launch("parent");
+            while (!Files.exists(Path.of("leaf.pid")) || !Files.exists(Path.of("parent.pid"))) Thread.sleep(10);
+            if (profile.name().equals("TreeCrash")) { Thread.sleep(350); Runtime.getRuntime().halt(73); }
+            if (profile.name().equals("TreeSlow")) Thread.sleep(30_000);
+        }
+        if (profile.name().equals("Probe")) {
+            boolean outside = Files.readString(Path.of("..", "probe.txt")).equals("synthetic probe");
+            boolean network;
+            int port = (int) profile.id().getLeastSignificantBits();
+            try (var socket = new java.net.Socket()) {
+                socket.connect(new java.net.InetSocketAddress("127.0.0.1", port), 500);
+                network = true;
+            } catch (java.io.IOException denied) {
+                network = false;
+            }
+            boolean limited = false;
+            if (!System.getProperty("os.name").startsWith("Windows")) {
+                try (var file = new java.io.RandomAccessFile("file-cap.bin", "rw")) {
+                    file.setLength(33L * 1024 * 1024);
+                } catch (java.io.IOException denied) {
+                    limited = true;
+                }
+            }
+            var result = new UserProfile();
+            result.skinUrl = "https://example.invalid/Outside" + outside + "Net" + network + "Limit" + limited;
+            return result;
+        }
         if (profile.name().equals("Logged")) System.out.println("fixture stdout log");
         if (profile.name().equals("Uuid") && !profile.id().toString().equals("00000000-0000-0000-0000-00000000002a")) {
             throw new IllegalArgumentException("GameProfile UUID lost");
@@ -67,6 +109,10 @@ public final class WorkerDemo implements ICustomSkinLoaderPlugin, IProfileLoader
             result.skinUrl = new String(stream.readAllBytes(), StandardCharsets.UTF_8) + profile.name() + ".png";
             if (profile.name().equals("Paint")) {
                 result.skinUrl = "http://127.0.0.1:" + profile.id().getLeastSignificantBits() + "/Paint.png";
+            }
+            if (getClass().getResource("/fixture/locked") != null) {
+                var helper = Class.forName("dependency.LockedHelper");
+                result.skinUrl = helper.getMethod("prefix").invoke(null) + profile.name() + ".png";
             }
             result.model = "slim";
             return result;

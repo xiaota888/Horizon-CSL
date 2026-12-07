@@ -16,7 +16,7 @@ pub mod spectator;
 pub mod state;
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime::{
-    active_animations, cached, forget_player, known_name, poll, poll_players, roster_head_skin,
+    active_animations, cached, forget_player, java_provider_status, known_name, poll, poll_players, roster_head_skin,
     policy_frame, stop, texture_is_current,
 };
 use std::sync::Arc;

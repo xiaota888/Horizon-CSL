@@ -26,6 +26,10 @@ mod regression_tests;
 #[path = "java_worker_tests.rs"]
 mod java_worker_tests;
 
+#[cfg(all(test, feature = "java-worker-tests", any(windows, target_os = "linux")))]
+#[path = "java_security_tests.rs"]
+mod java_security_tests;
+
 static ACTIVE: OnceLock<Mutex<Option<Runtime>>> = OnceLock::new();
 static POLICY_FRAME: Mutex<()> = Mutex::new(());
 
@@ -566,6 +570,13 @@ fn poll_inner(root: PathBuf, players: Vec<Identity>, full_roster: bool) -> Vec<R
     }
     ready
 }
+/// Returns sanitized Java Provider status for the active instance.
+pub fn java_provider_status() -> serde_json::Value {
+    ACTIVE.get().and_then(|active| active.lock().ok())
+        .and_then(|runtime| runtime.as_ref()?.settings.read().ok()?.clone())
+        .map_or_else(|| serde_json::json!([]), |settings| settings.java.diagnostics())
+}
+
 pub fn stop() {
     super::server_profiles::clear();
     if let Some(lock) = ACTIVE.get() {

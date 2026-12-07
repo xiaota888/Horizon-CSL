@@ -17,13 +17,13 @@ use std::{
     thread,
 };
 
-fn fixtures() -> PathBuf {
+pub(super) fn fixtures() -> PathBuf {
     std::env::var_os("HORIZON_CSL_JAVA_TEST_FIXTURES")
         .map(PathBuf::from)
         .expect("build the real Java fixtures with build_worker.py --fixtures")
 }
 
-fn root() -> TempDir {
+pub(super) fn root() -> TempDir {
     let root = tempdir().unwrap();
     let fixtures = fixtures();
     for directory in ["JavaProviders", "JavaWorker"] {
@@ -42,7 +42,7 @@ fn root() -> TempDir {
     root
 }
 
-fn config(ids: &[&str]) -> Config {
+pub(super) fn config(ids: &[&str]) -> Config {
     let sources: Vec<_> = ids
         .iter()
         .map(|id| json!({"name":id,"type":format!("java-provider:{id}")}))
@@ -59,15 +59,15 @@ fn config(ids: &[&str]) -> Config {
     config
 }
 
-fn opener(root: &Path) -> Resolver {
+pub(super) fn opener(root: &Path) -> Resolver {
     Resolver::new(root.into(), Arc::new(AtomicBool::new(false))).unwrap()
 }
 
-fn lookup(resolver: &mut Resolver, config: &Config, name: &str) -> Result<Profile> {
+pub(super) fn lookup(resolver: &mut Resolver, config: &Config, name: &str) -> Result<Profile> {
     resolver.resolve(config, name, 42, &Profile::default())
 }
 
-fn wait_for<T>(duration: Duration, mut test: impl FnMut() -> Option<T>) -> T {
+pub(super) fn wait_for<T>(duration: Duration, mut test: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + duration;
     loop {
         if let Some(value) = test() {
@@ -78,7 +78,7 @@ fn wait_for<T>(duration: Duration, mut test: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-fn workers(root: &Path) -> Vec<PathBuf> {
+pub(super) fn workers(root: &Path) -> Vec<PathBuf> {
     fs::read_dir(root.join("JavaWorker"))
         .unwrap()
         .flatten()
