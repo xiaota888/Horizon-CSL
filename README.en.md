@@ -3,7 +3,7 @@
 <p align="center"><strong>A native Rust client texture loader for Horizon</strong></p>
 
 <p align="center">
-  <a href="#version-and-status"><img src="https://img.shields.io/badge/0.3.0--alpha.1-Pre--release_preparation-516778" alt="0.3.0-alpha.1 pre-release preparation"></a>
+  <a href="https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1"><img src="https://img.shields.io/badge/0.3.0--alpha.1-Pre--release-516778" alt="0.3.0-alpha.1 pre-release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-57606a" alt="GPL-3.0-only"></a>
 </p>
 
@@ -19,7 +19,7 @@ Horizon CSL brings player skins, capes, separate Elytra wings, and player head t
 ## Version and status
 
 > [!IMPORTANT]
-> **0.3.0-alpha.1 is in pre-release preparation for testers who can work with the known limitations.** The current public download is **0.2.9 Preview.2**. The Horizon LAN sender issue with player head items still blocks the RC. [Download Preview.2](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.2.9-preview.2) · [Alpha.1 pre-release notes](docs/releases/0.3.0-alpha.1.en.md)
+> **0.3.0-alpha.1 is now available as a public Alpha pre-release for testers.** The Horizon LAN sender can still omit component 72 from player head items, which blocks the RC. [Download Alpha.1](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1) · [Pre-release notes](docs/releases/0.3.0-alpha.1.en.md) · [Known limitations](#known-limitations)
 
 Alpha.1 fixes two reproducible issues. An approved, uniquely matched auto-discovered Java provider keeps its startup settings when ordinary Loader options are edited during play and applies the new values after restart. A valid animated cape shows the first physical frame of its PNG when its residency budget is exhausted, and a later refresh can request budget again. [Changelog](CHANGELOG.en.md)
 
@@ -38,7 +38,7 @@ Use the **official Horizon Launcher**, **Minecraft Java 26.3**, **Native API 0.2
 ### Install
 
 1. Create or clone a test instance in the official Launcher with the Minecraft and Horizon builds listed above.
-2. Download the `.hmod` for your chosen version from GitHub Releases. Compare its SHA-256 with `SHA256SUMS.txt` from the same release. The source ZIP is available for review or local builds. [Public release files](https://github.com/xiaota888/Horizon-CSL/releases)
+2. Download the Alpha.1 [Windows x64 HMOD](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1-windows-x64.hmod) or [Linux x64 HMOD](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1-linux-x64.hmod) and verify its SHA-256 against [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/SHA256SUMS.txt). The [source ZIP](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1-source.zip) is available for review or local builds.
 3. Open **Mods** in the instance, import the `.hmod`, and enable it. Verify the source, approve native code when prompted, and run **Native Build**. The HMOD contains source code, which the Launcher compiles for your platform with the pinned SDK.
 4. Start the instance and check skins and capes in a single-player world. The first lookup creates `CustomSkinLoader/CustomSkinLoader.json` under the instance player directory. [Configuration reference](docs/configuration.md)
 

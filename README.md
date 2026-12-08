@@ -3,7 +3,7 @@
 <p align="center"><strong>Horizon 的原生 Rust 客户端纹理加载器</strong></p>
 
 <p align="center">
-  <a href="#版本与状态"><img src="https://img.shields.io/badge/0.3.0--alpha.1-%E9%A2%84%E5%8F%91%E5%B8%83%E5%87%86%E5%A4%87-516778" alt="0.3.0-alpha.1 预发布准备"></a>
+  <a href="https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1"><img src="https://img.shields.io/badge/0.3.0--alpha.1-%E9%A2%84%E5%8F%91%E5%B8%83-516778" alt="0.3.0-alpha.1 预发布"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-57606a" alt="GPL-3.0-only"></a>
 </p>
 
@@ -19,7 +19,7 @@
 ## 版本与状态
 
 > [!IMPORTANT]
-> **0.3.0-alpha.1 正在进行预发布准备，面向愿意验证已知限制的测试者。** 当前公开下载为 **0.2.9 Preview.2**。Horizon LAN 发送端的物品头颅问题继续阻断 RC。 [Preview.2 下载](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.2.9-preview.2) · [Alpha.1 预发布说明](docs/releases/0.3.0-alpha.1.zh-CN.md)
+> **0.3.0-alpha.1 已公开发布，属于面向测试者的 Alpha 预发布版。** Horizon LAN 发送端仍可能漏发物品头颅的组件 72，继续阻断 RC。 [下载 Alpha.1](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1) · [预发布说明](docs/releases/0.3.0-alpha.1.zh-CN.md) · [已知限制](#已知限制)
 
 Alpha.1 修复了两处可复现的问题。已批准且唯一匹配的 Java 自动发现来源，运行中编辑普通 Loader 选项后，会沿用启动时的设置，重启再应用新值。有效动画披风遇到驻留预算上限时以 PNG 的第一物理帧显示，后续刷新可以重新申请预算。 [更新日志](CHANGELOG.md)
 
@@ -38,7 +38,7 @@ Alpha.1 修复了两处可复现的问题。已批准且唯一匹配的 Java 自
 ### 安装步骤
 
 1. 在官方 Launcher 创建或复制测试实例，选择上述 Minecraft 与 Horizon 版本。
-2. 从 GitHub Releases 下载所需版本的 `.hmod`，按同一发行页的 `SHA256SUMS.txt` 核对 SHA-256。源码 ZIP 用于审阅或自行构建。 [公开发行文件](https://github.com/xiaota888/Horizon-CSL/releases)
+2. 下载 Alpha.1 的 [Windows x64 HMOD](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1-windows-x64.hmod) 或 [Linux x64 HMOD](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1-linux-x64.hmod)，按 [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/SHA256SUMS.txt) 核对 SHA-256。[源码 ZIP](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1-source.zip) 可用于审阅或自行构建。
 3. 打开实例的 **Mods** 页面，导入并启用 `.hmod`。确认来源后，在 Launcher 提示时批准原生代码并运行 **Native Build**。HMOD 包含源代码，Launcher 使用固定 SDK 为当前平台编译。
 4. 启动实例，先在单人世界检查皮肤和披风。首次查询会在实例玩家目录创建 `CustomSkinLoader/CustomSkinLoader.json`。 [配置参考](docs/configuration.md)
 
