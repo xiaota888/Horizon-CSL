@@ -1,0 +1,9 @@
+{
+  "horizon_csl.settings.cape": "披风",
+  "horizon_csl.settings.cape.help": "显示由 Horizon CSL 加载的披风。",
+  "horizon_csl.settings.transparent_skin": "皮肤透明度",
+  "horizon_csl.settings.transparent_skin.help": "保留受支持的皮肤透明像素。",
+  "horizon_csl.settings.use_json": "使用 JSON 配置",
+  "horizon_csl.settings.on": "开启",
+  "horizon_csl.settings.off": "关闭"
+}

@@ -60,6 +60,12 @@ pub(super) fn config(ids: &[&str]) -> Config {
 }
 
 pub(super) fn opener(root: &Path) -> Resolver {
+    let mut resolver = release_opener(root);
+    resolver.enable_java_migration_for_test();
+    resolver
+}
+
+fn release_opener(root: &Path) -> Resolver {
     Resolver::new(root.into(), Arc::new(AtomicBool::new(false))).unwrap()
 }
 
@@ -99,6 +105,7 @@ fn assert_reaped(root: &Path) {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn real_java_jar_zip_resources_callbacks_and_graceful_shutdown() {
     let instance = root();
     let mut resolver = opener(instance.path());
@@ -167,6 +174,7 @@ fn real_java_jar_zip_resources_callbacks_and_graceful_shutdown() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn real_java_deadline_crash_restart_registration_and_archive_approval() {
     let instance = root();
     let mut resolver = opener(instance.path());
@@ -248,6 +256,7 @@ fn real_java_deadline_crash_restart_registration_and_archive_approval() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn real_java_transport_faults_reject_bad_correlation_and_unbounded_input() {
     let instance = root();
     let kit = instance.path().join("JavaWorker");
@@ -292,6 +301,7 @@ fn real_java_transport_faults_reject_bad_correlation_and_unbounded_input() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn real_java_inflight_revocation_and_same_id_reactivation_keep_other_workers() {
     let instance = root();
     let path = instance.path();
@@ -359,6 +369,7 @@ fn real_java_inflight_revocation_and_same_id_reactivation_keep_other_workers() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn real_java_runtime_revocation_cannot_publish_a_prepared_texture() {
     let instance = root();
     let root = instance.path();
@@ -391,10 +402,10 @@ fn real_java_runtime_revocation_cannot_publish_a_prepared_texture() {
         serde_json::to_vec(&settings).unwrap(),
     )
     .unwrap();
-    let player = Identity::new(u128::from(address.port()), "Paint".into());
     let run = || {
         let _frame = policy_frame();
-        poll(root.into(), vec![player.clone()])
+        let player = Identity::new(u128::from(address.port()), "Paint".into());
+        poll(root.into(), vec![player])
     };
     let publish = || {
         ACTIVE
@@ -424,13 +435,12 @@ fn real_java_runtime_revocation_cannot_publish_a_prepared_texture() {
     assert!(publish().java.fingerprint(&settings.loadlist[0]).is_none());
     fs::write(&approval, raw).unwrap();
     wait_for(Duration::from_secs(4), || {
-        publish().java.fingerprint(&settings.loadlist[0])
+        let current = publish();
+        assert!(current.java.fingerprint(&settings.loadlist[0]).is_none());
+        (current.java.diagnostics()[0]["restartRequired"] == true).then_some(())
     });
-    assert_ne!(
-        publish().java.fingerprint(&settings.loadlist[0]),
-        old.java.fingerprint(&settings.loadlist[0])
-    );
     release.send(()).unwrap();
+    stop();
     let mut final_color = None;
     wait_for(Duration::from_secs(8), || {
         for update in run() {
@@ -442,17 +452,20 @@ fn real_java_runtime_revocation_cannot_publish_a_prepared_texture() {
         final_color
     });
     assert_eq!(final_color, Some(77));
+    assert!(publish().java.fingerprint(&settings.loadlist[0]).is_some());
     assert_eq!(http.join().unwrap().len(), 2);
     *ACTIVE.get().unwrap().lock().unwrap() = None;
     assert_reaped(root);
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn real_java_missing_jdk_is_actionable() {
     let marker = "HORIZON_CSL_EXPECT_MISSING_JAVA";
     if std::env::var(marker).as_deref() != Ok("1") {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
+                "--ignored",
                 "--exact",
                 "horizon::runtime::java_worker_tests::real_java_missing_jdk_is_actionable",
             ])
@@ -477,4 +490,162 @@ fn real_java_missing_jdk_is_actionable() {
             .contains("Java 21 executable not found")
     );
     assert_reaped(instance.path());
+}
+
+#[test]
+#[ignore = "requires Java 21 Worker fixtures"]
+fn approved_plugins_complete_existing_sites_in_place() {
+    let instance = root();
+    let path = instance.path();
+    fs::create_dir(path.join("Plugins")).unwrap();
+    let archive = fs::read(fixtures().join("JavaProviders/discovery.zip")).unwrap();
+    install_discovery(path, "auto", "zip", &archive);
+    let cfg = Config::parse(r#"{"loadlist":[
+        {"name":"Before","type":"GameProfile"},
+        {"name":"First","type":"Fixture","root":"Override"},
+        {"name":"After","type":"GameProfile"},
+        {"name":"Lower","type":"fixture","enabled":false},
+        {"name":"Unrelated","type":"UnknownFixture"}
+    ],"horizonSecurity":{"trustedHosts":[{"host":"example.invalid","ports":[443]}]}}"#).unwrap();
+    let (mut release, registry) = java_worker::Release::start(path, &cfg);
+    let effective = release.effective_config(&cfg, &registry);
+    assert_eq!(effective.loadlist[0].name, "Before");
+    assert_eq!(effective.loadlist[1].api, "java-provider:auto");
+    assert_eq!(effective.loadlist[1].text("root"), Some("Override"));
+    assert_eq!(effective.loadlist[2].name, "After");
+    assert_eq!(cfg.loadlist[1].api, "Fixture");
+    assert!(!effective.loadlist[3].enabled());
+    assert_eq!(effective.loadlist[3].api, "fixture");
+    assert!(release.recognizes_discovered_source(&cfg.loadlist[1]));
+    assert!(release.recognizes_discovered_source(&cfg.loadlist[3]));
+    assert!(!release.recognizes_discovered_source(&cfg.loadlist[4]));
+    assert!(cfg.loadlist[4].validate().is_err());
+    let reloaded = release.observe(path, &cfg, &registry);
+    assert_eq!(registry.scope(), reloaded.scope());
+    assert!(release.recognizes_discovered_source(&cfg.loadlist[1]));
+
+    let mut edited = cfg.clone();
+    edited.loadlist[1].options.insert("root".into(), "Edited".into());
+    let retained = release.observe(path, &edited, &reloaded);
+    let effective = release.effective_config(&edited, &retained);
+    assert_eq!(effective.loadlist[1].api, "java-provider:auto");
+    assert_eq!(effective.loadlist[1].text("root"), Some("Override"));
+    assert_eq!(edited.loadlist[1].text("root"), Some("Edited"));
+    assert_eq!(registry.scope(), retained.scope());
+    assert_eq!(retained.diagnostics()[0]["restartRequired"], true);
+    let (restarted, restarted_registry) = java_worker::Release::start(path, &edited);
+    let effective = restarted.effective_config(&edited, &restarted_registry);
+    assert_eq!(effective.loadlist[1].text("root"), Some("Edited"));
+
+    edited.loadlist[1].options.insert("enabled".into(), false.into());
+    let disabled = release.observe(path, &edited, &retained);
+    retained.retire_missing(&disabled);
+    assert_ne!(registry.scope(), disabled.scope());
+
+    let mut resolver = release_opener(path);
+    assert_eq!(lookup(&mut resolver, &cfg, "Alice").unwrap().skin.as_deref(),
+        Some("https://example.invalid/Override-Alice.png"));
+}
+
+fn install_discovery(root: &Path, id: &str, format: &str, archive: &[u8]) {
+    fs::write(root.join(format!("Plugins/{id}.{format}")), archive).unwrap();
+    fs::write(
+        root.join(format!("JavaProviders/{id}.json")),
+        json!({"schema":1, "format":format, "sha256":format!("{:x}", Sha256::digest(archive)),
+            "discover":true}).to_string(),
+    ).unwrap();
+}
+
+#[test]
+#[ignore = "requires Java 21 Worker fixtures"]
+fn approved_plugins_merge_all_new_defaults_and_isolate_bad_archives() {
+    let instance = root();
+    let path = instance.path();
+    fs::create_dir(path.join("Plugins")).unwrap();
+    let archive = fs::read(fixtures().join("JavaProviders/discovery.zip")).unwrap();
+    install_discovery(path, "auto", "zip", &archive);
+    install_discovery(path, "broken", "jar", b"invalid archive");
+    let error = fs::read(fixtures().join("JavaProviders/discovery-failure.zip")).unwrap();
+    install_discovery(path, "badspi", "zip", &error);
+    install_discovery(path, "duplicate", "jar", &archive);
+    fs::write(path.join("Plugins/duplicate.zip"), &archive).unwrap();
+    fs::write(path.join("Plugins/unapproved.jar"), &archive).unwrap();
+    install_discovery(path, "mismatch", "zip", &archive);
+    fs::write(path.join("Plugins/mismatch.zip"), b"wrong digest").unwrap();
+    install_discovery(path, "missing", "zip", &archive);
+    fs::remove_file(path.join("Plugins/missing.zip")).unwrap();
+    fs::create_dir(path.join("Plugins/nested")).unwrap();
+    fs::write(path.join("Plugins/nested/unlisted.zip"), &archive).unwrap();
+
+    let mut store = crate::config::ConfigStore::open(path).unwrap();
+    assert!(store.generated());
+    let mut cfg = store.current().clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let (mut release, active) = java_worker::Release::prepare(path, &mut cfg, true, &stop);
+    let names: Vec<_> = cfg.loadlist.iter().map(|source| source.name.as_str()).collect();
+    assert_eq!(names, ["GameProfile","Mojang","LittleSkin","BlessingSkin","First","ElyBy","TLauncher",
+        "GlitchlessGames","Lower","LocalSkin","MinecraftCapes","OptiFine","CloakPlus"]);
+    let found = release.effective_config(&cfg, &active);
+    let providers: Vec<_> = found.loadlist.iter()
+        .filter(|source| source.api.starts_with("java-provider:")).collect();
+    assert_eq!(providers.len(), 2);
+    assert!(providers.iter().all(|source| source.api == "java-provider:auto"));
+    assert_eq!(workers(path).len(), 1);
+    store.save_startup_defaults(cfg.loadlist.clone()).unwrap();
+    let persisted = crate::config::ConfigStore::open(path).unwrap();
+    assert!(!persisted.generated());
+    assert_eq!(persisted.current().loadlist.len(), 13);
+
+    let next = release.observe(path, &cfg, &active);
+    assert_eq!(active.scope(), next.scope());
+    assert_eq!(workers(path).len(), 1);
+
+    // Disabling one site must not invalidate the other site or restart its Worker.
+    let first = providers[0].clone();
+    let lower = providers[1].clone();
+    cfg.loadlist[4].options.insert("enabled".into(), json!(false));
+    let disabled = release.observe(path, &cfg, &next);
+    next.retire_missing(&disabled);
+    assert!(disabled.fingerprint(&first).is_none());
+    assert!(disabled.fingerprint(&lower).is_some());
+    cfg.loadlist[4].options.remove("enabled");
+    let restored = release.observe(path, &cfg, &disabled);
+    assert!(restored.fingerprint(&first).is_none());
+
+    fs::remove_file(path.join("JavaProviders/auto.json")).unwrap();
+    let withdrawn = release.observe(path, &cfg, &restored);
+    restored.retire_missing(&withdrawn);
+    assert!(withdrawn.scope().is_empty());
+    let effective = release.effective_config(&cfg, &withdrawn);
+    assert!(effective.loadlist.iter().all(|source| source.api != "Fixture"));
+    assert_eq!(cfg.loadlist.iter().filter(|source| source.api == "Fixture").count(), 2);
+    assert_reaped(path);
+}
+
+#[test]
+#[ignore = "requires Java 21 Worker fixtures"]
+fn approved_plugins_reject_duplicate_loaders_and_respect_disabled_manual_ids() {
+    let instance = root();
+    let path = instance.path();
+    fs::create_dir(path.join("Plugins")).unwrap();
+    let archive = fs::read(fixtures().join("JavaProviders/discovery.zip")).unwrap();
+    for id in ["one","two"] {
+        install_discovery(path, id, "zip", &archive);
+    }
+    let mut cfg = Config::parse(r#"{"loadlist":[
+        {"name":"First","type":"Fixture"},
+        {"name":"Builtin","type":"GameProfile"}
+    ]}"#).unwrap();
+    let (release, active) = java_worker::Release::start(path, &cfg);
+    assert!(active.scope().is_empty());
+    assert_eq!(release.effective_config(&cfg, &active).loadlist[0].api, "Fixture");
+    assert_reaped(path);
+
+    fs::remove_file(path.join("Plugins/two.zip")).unwrap();
+    cfg.loadlist.push(Config::parse(r#"{"loadlist":[
+        {"name":"Explicit","type":"java-provider:one","enabled":false}
+    ]}"#).unwrap().loadlist.remove(0));
+    let (_, active) = java_worker::Release::start(path, &cfg);
+    assert!(active.scope().is_empty());
+    assert!(workers(path).is_empty());
 }

@@ -22,11 +22,11 @@ use std::{
 #[path = "runtime_regression_tests.rs"]
 mod regression_tests;
 
-#[cfg(all(test, feature = "java-worker-tests"))]
+#[cfg(test)]
 #[path = "java_worker_tests.rs"]
 mod java_worker_tests;
 
-#[cfg(all(test, feature = "java-worker-tests", any(windows, target_os = "linux")))]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 #[path = "java_security_tests.rs"]
 mod java_security_tests;
 
@@ -260,16 +260,27 @@ impl Runtime {
                         return;
                     }
                 };
-                announce(store.current());
+                crate::LOG_STDOUT.store(store.current().enable_log_std_out, Ordering::Relaxed);
                 worker_update_skull.store(store.current().force_update_skull, Ordering::Release);
                 resolver.clean_on_start(store.current());
                 crate::profile::java_worker::recover_scratch(&worker_root);
                 let registry = crate::profile::extensions::Registry::load(&worker_root, store.current());
-                let mut java = Arc::new(java_worker::Registry::refresh(
-                    &worker_root, store.current(), &Default::default(),
-                ));
+                let mut startup_config = store.current().clone();
+                let (mut release, initial_java) = java_worker::Release::prepare(
+                    &worker_root, &mut startup_config, store.generated(), &stop,
+                );
+                if startup_config.loadlist.len() != store.current().loadlist.len()
+                    && let Err(error) = store.save_startup_defaults(startup_config.loadlist)
+                {
+                    log::warn!("Horizon CSL 无法保存首次 Java 插件默认条目：{error}");
+                }
+                let mut java = Arc::new(initial_java);
+                let mut appearance = crate::mod_settings::Appearance::current();
+                let mut initial_config = release.effective_config(store.current(), &java);
+                appearance.apply_to(&mut initial_config);
+                announce(store.current(), &release);
                 if let Ok(mut active) = worker_settings.write() {
-                    *active = Some(Arc::new(Settings::with_registry(0, store.current(), &registry, None)
+                    *active = Some(Arc::new(Settings::with_registry(0, &initial_config, &registry, None)
                         .with_java(java.clone())));
                 }
                 let receiver = Arc::new(Mutex::new(rx));
@@ -348,7 +359,7 @@ impl Runtime {
                             if let Err(e) = store.reload() {
                                 log::error!("Horizon CSL 重载失败，继续使用有效配置：{e}");
                             } else {
-                                announce(store.current());
+                                crate::LOG_STDOUT.store(store.current().enable_log_std_out, Ordering::Relaxed);
                                 if store.current().thread_pool_size != pool_size {
                                     log::warn!("threadPoolSize 的变更将在客户端下次启动时生效");
                                 }
@@ -357,11 +368,20 @@ impl Runtime {
                         }
                         let registry = crate::profile::extensions::Registry::load(&worker_root, store.current());
                         let scope = registry.scope();
-                        let mut next_java = java_worker::Registry::refresh(&worker_root, store.current(), &java);
-                        next_java.confirm_candidate_approvals(&java, store.current());
-                        if changed || java.scope() != next_java.scope() || worker_settings.read().ok()
+                        let next_java = release.observe(&worker_root, store.current(), &java);
+                        let next_appearance = crate::mod_settings::Appearance::current();
+                        let appearance_changed = next_appearance != appearance;
+                        appearance = next_appearance;
+                        let mut effective = release.effective_config(store.current(), &next_java);
+                        appearance.apply_to(&mut effective);
+                        if changed {
+                            announce(store.current(), &release);
+                        }
+                        if java.scope() != next_java.scope() || worker_settings.read().ok()
                             .and_then(|current| current.clone())
-                            .is_some_and(|current| current.descriptor_scope != scope)
+                            .is_some_and(|current| current.descriptor_scope != scope
+                                || ((changed || appearance_changed) && serde_json::to_value(&current.config).ok()
+                                    != serde_json::to_value(effective.as_ref()).ok()))
                         {
                             let _frame = policy_frame();
                             if let Ok(mut active) = worker_settings.write() {
@@ -370,13 +390,22 @@ impl Runtime {
                                     Ordering::Release,
                                 );
                                 let generation = active.as_ref().map_or(0, |s| s.generation.wrapping_add(1));
-                                next_java.confirm_candidate_liveness(&java);
                                 java.retire_missing(&next_java);
                                 java = Arc::new(next_java);
                                 *active = Some(Arc::new(Settings::with_registry(
-                                    generation, store.current(), &registry, active.as_deref(),
+                                    generation, &effective, &registry, active.as_deref(),
                                 ).with_java(java.clone())));
                             }
+                        }
+                        if appearance_changed {
+                            super::diagnostics::event(|| serde_json::json!({
+                                "event": "csl_appearance_settings_changed",
+                                "cape": effective.enable_cape,
+                                "transparent_skin": effective.enable_transparent_skin,
+                            }));
+                        }
+                        if changed {
+                            super::diagnostics::event(|| serde_json::json!({"event":"csl_config_reloaded"}));
                         }
                     }
                 }
@@ -710,13 +739,14 @@ pub fn roster_head_skin(uuid: Option<u128>, name: Option<&str>) -> Option<Textur
     }
     record.ready.as_ref()?.skin.as_ref().cloned()
 }
-fn announce(config: &Config) {
-    crate::LOG_STDOUT.store(config.enable_log_std_out, Ordering::Relaxed);
+fn announce(config: &Config, release: &java_worker::Release) {
     for key in config.unknown.keys() {
         log::warn!("Horizon CSL 保留未识别的配置字段，尚不执行：{key}");
     }
     for source in &config.loadlist {
-        if let Err(e) = source.validate() {
+        if let Err(e) = source.validate()
+            && !release.recognizes_discovered_source(source)
+        {
             log::warn!("{e}");
         }
     }

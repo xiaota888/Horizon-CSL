@@ -30,7 +30,7 @@
 
 - `cargo test --lib` 实际 72 通过，0 失败，0 跳过，原有 69 项保留。新增在途元数据合并边界、动画像素上限和旁观者实体 ID 重用三项。
 - 官方 `cargo horizon-mod check` 的 host/wasm 均通过，`cargo horizon-mod build` 生成 `.hmod`，Windows Native 链接和实机通过。
-- 实际 Windows 命令为 `horizon-launcher native-build F:\Codex\Horizon-CSL\work\v0261\targets\horizon\project --instance CSL0261 --version nightly-2026-11-22-f1bb66f --trust-native-code`。模组 DLL SHA-256 为 `1f4ac8afa4404fe727ce6465ee9af6ca4a352b77b438a597dd76c218bc8a4055`。
+- 实际 Windows 命令为 `horizon-launcher native-build <local-test-path> --instance CSL0261 --version nightly-2026-11-22-f1bb66f --trust-native-code`。模组 DLL SHA-256 为 `1f4ac8afa4404fe727ce6465ee9af6ca4a352b77b438a597dd76c218bc8a4055`。
 - Linux WSL 已链接 Rust 测试与真实签名探针。Linux 官方客户端发行版已下载。官方启动器要求准备其锁定的 `lwjgl-freetype-3.4.3.jar`，本机 26.3 元数据对应的库版本为 `3.4.3-mojang-2.15.0`。官方 Native 流程停在资源准备阶段。macOS 未构建或加载。
 - NCLR 独立 SDK/ABI 检查通过。Windows MSVC 链接器探针仍缺 `link.exe`，NCLR Native 与 WASM 均没有可安装 CSL 成品。
 

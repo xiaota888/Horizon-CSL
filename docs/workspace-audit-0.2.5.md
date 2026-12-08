@@ -4,19 +4,19 @@
 
 | 路径 | 实际状态 |
 | --- | --- |
-| `C:\Users\admin\Documents\Codex\2026-12-04\horizon-csl-rust-minecraft-horizon-mod` | 目录存在，最初只有 `.horizon-cache`、`outputs` 和 `work`。正式 Rust 源码和 Cargo 清单尚未落在根目录 |
-| `F:\Codex\Horizon-CSL\work\v025\Horizon-CSL` | 旧开发树存在。与正式 0.2.5 ZIP 的 75 个条目逐项核对，仅启动器兼容表存在已记录的后续 SDK 接收更新 |
-| `F:\Codex\Horizon-CSL\work\v025\targets\horizon` | 旧 staging 的 40 个 Rust 哈希全部匹配，64 个来自原始归档的文件一致。项目的 `.horizon/sdk` 尚不存在，已验证 SDK 在旧开发树 |
-| `F:\Codex\Horizon-CSL\work\v025\targets\nclr-native` | Core-only staging 的 10 个 Rust 哈希全部匹配。SDK 目录为空 |
-| `F:\Codex\Horizon-CSL\work\v025\targets\nclr-wasm` | Core-only staging 的 10 个 Rust 哈希全部匹配。接收后的目标配置把 `sdk_path` 指向 `sdk-tree`，而归档内模板仍指向外层 `sdk/` |
-| `F:\Codex\Horizon-CSL\work\v025\targets\nclr-wasm\sdk\nclr-sdk-final` | SDK 锁、源码树、两份标准库、脚本、补丁、规范和 ABI 契约均存在 |
+| `<local-test-path>` | 目录存在，最初只有 `.horizon-cache`、`outputs` 和 `work`。正式 Rust 源码和 Cargo 清单尚未落在根目录 |
+| `<local-test-path>` | 旧开发树存在。与正式 0.2.5 ZIP 的 75 个条目逐项核对，仅启动器兼容表存在已记录的后续 SDK 接收更新 |
+| `<local-test-path>` | 旧 staging 的 40 个 Rust 哈希全部匹配，64 个来自原始归档的文件一致。项目的 `.horizon/sdk` 尚不存在，已验证 SDK 在旧开发树 |
+| `<local-test-path>` | Core-only staging 的 10 个 Rust 哈希全部匹配。SDK 目录为空 |
+| `<local-test-path>` | Core-only staging 的 10 个 Rust 哈希全部匹配。接收后的目标配置把 `sdk_path` 指向 `sdk-tree`，而归档内模板仍指向外层 `sdk/` |
+| `<local-test-path>` | SDK 锁、源码树、两份标准库、脚本、补丁、规范和 ABI 契约均存在 |
 
 0.2.5 原始源码 ZIP 为 166,707 字节，SHA-256 为 `7fe2ea4be444ca9efd5e60dcf6e3237b482e99d5c60e431d5a923f62c2ce946d`。以该正式归档初始化 C 盘根目录，再从 C 盘刷新目标。旧 F 盘源码与已验收包都保留。NCLR 的新证据来自 SDK 接收记录和实物校验。
 
 ## 整理后目录与核验
 
-- 唯一权威源码根为 `C:\Users\admin\Documents\Codex\2026-12-04\horizon-csl-rust-minecraft-horizon-mod`。后续在这里修改源码、目标配置和文档。`F:\Codex\Horizon-CSL\work\v025\Horizon-CSL` 保留作旧开发快照和官方 SDK 原件来源。
-- F 盘独立构建根为 `F:\Codex\Horizon-CSL\work\v025`。三个目标各自使用目标目录下的 `project`、`toolchains`、`cargo-home`、`target` 和 `artifacts`。SDK 与锁文件的位置按各目标 `target.toml` 解析。
+- 唯一权威源码根为 `<local-test-path>`。后续在这里修改源码、目标配置和文档。`<local-test-path>` 保留作旧开发快照和官方 SDK 原件来源。
+- F 盘独立构建根为 `<local-test-path>`。三个目标各自使用目标目录下的 `project`、`toolchains`、`cargo-home`、`target` 和 `artifacts`。SDK 与锁文件的位置按各目标 `target.toml` 解析。
 - 官方目标旧 staging 建立于 16:50，五份 0.2.5 文档随后于 16:56 至 16:58 创建。一次性旧清单迁移允许补齐这五份当时尚未纳入的文档。已有文件逐项校验，其他缺失和手动修改会停止刷新。
 
 | 目标目录（相对于 `work\v025\targets`） | 源码同步 | SDK、工具链与路径预检 |
@@ -38,14 +38,14 @@ C 盘 40 个 Rust 文件、`Cargo.toml`、`Cargo.lock`、`horizon-mod.toml` 和�
 | `Horizon-CSL-0.2.5.hmod` | 99,069 字节 | `54e27704662612847bdfa61801b528e75c8102f0507db2b7ed16491b4bf73f10` |
 | `Horizon-CSL-0.2.5-source.zip` | 166,707 字节 | `7fe2ea4be444ca9efd5e60dcf6e3237b482e99d5c60e431d5a923f62c2ce946d` |
 
-逐项结果、路径与待处理项位于 `F:\Codex\Horizon-CSL\work\v025\reports\workspace-source-integrity.json` 和 `workspace-layout.txt`，同目录保存整理前快照及测试日志。
+逐项结果、路径与待处理项位于 `<local-test-path>` 和 `workspace-layout.txt`，同目录保存整理前快照及测试日志。
 
 ## 后续刷新与构建前检查
 
 从权威源码目录运行下列命令。示例只执行同步与预检。
 
 ```powershell
-$targets = 'F:\Codex\Horizon-CSL\work\v025\targets'
+$targets = '<local-test-path>'
 python build-targets/stage.py horizon $targets --refresh
 python build-targets/stage.py horizon $targets --check
 ```
@@ -53,7 +53,7 @@ python build-targets/stage.py horizon $targets --check
 实际构建前，在该目标的专用 PowerShell 子进程中设置对应的环境变量并执行预检。工具链路径使用对应目标的 `toolchain_path`。NCLR 目标各自运行检查，`--preflight` 会返回待处理状态，直到所需 SDK、适配清单和工具齐备。
 
 ```powershell
-$targets = 'F:\Codex\Horizon-CSL\work\v025\targets'
+$targets = '<local-test-path>'
 $targetRoot = Join-Path $targets 'horizon'
 $env:CARGO_HOME = Join-Path $targetRoot 'cargo-home'
 $env:CARGO_TARGET_DIR = Join-Path $targetRoot 'target'

@@ -15,6 +15,10 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.ArrayList;
 import java.util.UUID;
 import java.util.jar.JarFile;
@@ -22,7 +26,10 @@ import java.util.zip.ZipEntry;
 
 /** Versioned stdin/stdout session for one locally approved Provider. */
 public final class SpiSession implements AutoCloseable {
-    private static final int MAX_COMMAND = 1024;
+    private static final int MAX_COMMAND = 16 * 1024;
+    private static final String[] SITE_FIELDS = {
+        "userAgent", "apiRoot", "sessionRoot", "root", "checkPNG", "skin", "model", "cape", "elytra"
+    };
     private static final int MAX_RESOURCE = 64 * 1024;
     private static final String VERSION = "1";
 
@@ -33,6 +40,10 @@ public final class SpiSession implements AutoCloseable {
     private URLClassLoader loader;
     private IProfileLoader provider;
     private SkinSiteProfile config;
+    private Map<String, SiteDefault> defaults;
+    private final Map<List<String>, SkinSiteProfile> initializedSites = new HashMap<>();
+
+    private record SiteDefault(SkinSiteProfile profile, int priority) {}
 
     public static void main(String[] args) throws IOException {
         if (args.length != 3 || !args[0].matches("[0-9a-f]{32}") || !args[1].matches("[0-9a-f]{32}")
@@ -64,7 +75,7 @@ public final class SpiSession implements AutoCloseable {
                     String code = switch (fields[6]) {
                         case "REGISTER" -> "registration";
                         case "INIT" -> "initialization";
-                        case "PROFILE" -> "callback";
+                        case "PROFILE", "PROFILE_SITE" -> "callback";
                         default -> "worker";
                     };
                     reply = error(code, error.getClass().getSimpleName());
@@ -75,6 +86,53 @@ public final class SpiSession implements AutoCloseable {
                 output.flush();
             }
         }
+    }
+
+    private static boolean validLabel(String name) {
+        return name != null && !name.isBlank() && name.getBytes(StandardCharsets.UTF_8).length <= 100
+                && name.chars().noneMatch(Character::isISOControl);
+    }
+
+    private String profile(SkinSiteProfile site, String[] args) throws Exception {
+        if (!args[0].matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+                || !args[1].matches("[A-Za-z0-9_]{1,16}")) {
+            throw new ProtocolError("payload", "invalid GameProfile");
+        }
+        var result = provider.loadProfile(site, new GameProfile(UUID.fromString(args[0]), args[1]));
+        if (result == null) return "ok\tabsent";
+        return "ok\t" + String.join("\t", text(result.skinUrl, 8192), text(result.capeUrl, 8192),
+                text(result.elytraUrl, 8192), text(result.model, 64));
+    }
+
+    private SkinSiteProfile site(String[] args) throws Exception {
+        if (defaults == null) throw new ProtocolError("state", "discovery mode required");
+        var key = List.of(Arrays.copyOfRange(args, 2, args.length));
+        var cached = initializedSites.get(key);
+        if (cached != null) return cached;
+        if (initializedSites.size() >= 256) throw new ProtocolError("payload", "too many sites");
+        if (!SpiWorker.encode(provider.getName()).equals(args[3])) {
+            throw new ProtocolError("registration", "loader changed after discovery");
+        }
+        String name = new String(Base64.getDecoder().decode(args[2]), StandardCharsets.UTF_8);
+        var template = defaults.get(name);
+        if (template == null) throw new ProtocolError("payload", "unknown default");
+        var site = new SkinSiteProfile();
+        site.name = template.profile().name;
+        site.type = template.profile().type;
+        for (int index = 0; index < SITE_FIELDS.length; index++) {
+            var field = SkinSiteProfile.class.getField(SITE_FIELDS[index]);
+            String raw = args[index + 4];
+            Object value = switch (raw) {
+                case "-" -> field.get(template.profile());
+                case "~" -> null;
+                default -> field.getType() == Boolean.class ? Boolean.valueOf(raw)
+                        : new String(Base64.getDecoder().decode(raw), StandardCharsets.UTF_8);
+            };
+            field.set(site, value);
+        }
+        provider.init(site);
+        initializedSites.put(key, site);
+        return site;
     }
 
     private String dispatch(String op, String[] args, long previous) throws Exception {
@@ -89,26 +147,52 @@ public final class SpiSession implements AutoCloseable {
             }
             case "REGISTER" -> {
                 boolean locked = args.length == 2 && args[0].equals("locked") && args[1].matches("[0-8]");
-                require(State.HELLO, args, locked ? 2 : 0);
+                boolean discovery = args.length == 1 && args[0].equals("discover");
+                require(State.HELLO, args, locked ? 2 : discovery ? 1 : 0);
                 Path path = Path.of("provider.jar").toAbsolutePath();
                 archive = SpiWorker.openArchive(path);
                 URL[] classpath = locked ? lockedClasspath(path, Integer.parseInt(args[1]))
                                          : new URL[] {path.toUri().toURL()};
                 loader = new URLClassLoader(classpath, SpiSession.class.getClassLoader());
-                var registration = SpiWorker.discover(loader);
-                provider = registration.provider();
-                config = registration.config();
+                int priority;
+                if (discovery) {
+                    var plugin = SpiWorker.plugin(loader);
+                    provider = plugin.getProfileLoader();
+                    defaults = new LinkedHashMap<>();
+                    var profiles = plugin.getDefaultProfiles();
+                    if (profiles == null || profiles.isEmpty() || profiles.size() > 32) {
+                        throw new ProtocolError("registration", "expected 1 to 32 defaults");
+                    }
+                    for (var entry : profiles) {
+                        var site = new SkinSiteProfile();
+                        String name = entry.getName();
+                        if (!validLabel(name)) throw new ProtocolError("registration", "invalid default name");
+                        site.name = name;
+                        entry.updateSkinSiteProfile(site);
+                        if (!name.equals(site.name) || (site.type != null
+                                && !provider.getName().equalsIgnoreCase(site.type))
+                                || defaults.putIfAbsent(name, new SiteDefault(site, entry.getPriority())) != null) {
+                            throw new ProtocolError("registration", "invalid or repeated default");
+                        }
+                        site.type = provider.getName();
+                    }
+                    priority = 0; // Discovery returns all priorities via DEFAULTS.
+                } else {
+                    var registration = SpiWorker.discover(loader);
+                    provider = registration.provider();
+                    config = registration.config();
+                    priority = registration.priority();
+                }
                 String name = provider.getName();
-                if (name == null || name.isBlank() || name.getBytes(StandardCharsets.UTF_8).length > 100
-                        || name.chars().anyMatch(Character::isISOControl)) {
+                if (!validLabel(name)) {
                     throw new ProtocolError("registration", "invalid Provider name");
                 }
                 state = State.REGISTERED;
-                yield "ok\t" + SpiWorker.encode(name) + "\t" + registration.priority();
+                yield "ok\t" + SpiWorker.encode(name) + "\t" + priority;
             }
             case "INIT" -> {
                 require(State.REGISTERED, args, 0);
-                provider.init(config);
+                if (defaults == null) provider.init(config);
                 state = State.INITIALIZED;
                 yield "ok";
             }
@@ -121,16 +205,26 @@ public final class SpiSession implements AutoCloseable {
                 require(State.ENABLED, args, 0);
                 yield "ok\tready";
             }
+            case "DEFAULTS" -> {
+                require(State.ENABLED, args, 0);
+                if (defaults == null) throw new ProtocolError("state", "discovery mode required");
+                var fields = new ArrayList<String>();
+                fields.add("ok");
+                fields.add(SpiWorker.encode(provider.getName()));
+                defaults.forEach((name, site) -> {
+                    fields.add(SpiWorker.encode(name));
+                    fields.add(Integer.toString(site.priority()));
+                });
+                yield String.join("\t", fields);
+            }
             case "PROFILE" -> {
                 require(State.ENABLED, args, 2);
-                if (!args[0].matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-                        || !args[1].matches("[A-Za-z0-9_]{1,16}")) {
-                    throw new ProtocolError("payload", "invalid GameProfile");
-                }
-                var result = provider.loadProfile(config, new GameProfile(UUID.fromString(args[0]), args[1]));
-                if (result == null) yield "ok\tabsent";
-                yield "ok\t" + String.join("\t", text(result.skinUrl, 8192), text(result.capeUrl, 8192),
-                        text(result.elytraUrl, 8192), text(result.model, 64));
+                if (config == null) throw new ProtocolError("state", "site required");
+                yield profile(config, args);
+            }
+            case "PROFILE_SITE" -> {
+                require(State.ENABLED, args, 4 + SITE_FIELDS.length);
+                yield profile(site(args), args);
             }
             case "RESOURCE" -> {
                 require(State.ENABLED, args, 1);

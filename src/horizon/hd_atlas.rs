@@ -15,6 +15,51 @@ pub const EXTRA_LARGE_SLOT: usize = TOTAL_SLOTS - 1;
 const LARGE_PIXEL_BUDGET: usize = 64 * 1024 * 1024;
 static LARGE_PIXELS: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(test)]
+thread_local! {
+    static TEST_LARGE_BUDGET: std::cell::Cell<usize> = const {
+        std::cell::Cell::new(LARGE_PIXEL_BUDGET)
+    };
+    static TEST_LARGE_PIXELS: std::cell::RefCell<Option<Arc<AtomicUsize>>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct IsolatedLargeBudget(Arc<AtomicUsize>);
+
+#[cfg(test)]
+impl IsolatedLargeBudget {
+    pub(crate) fn run<T>(&self, action: impl FnOnce() -> T) -> T {
+        struct Restore(Option<Arc<AtomicUsize>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                TEST_LARGE_PIXELS.with(|counter| counter.replace(self.0.take()));
+            }
+        }
+
+        // 同一测试的请求共享计数，独立于其他并行测试。
+        let _restore =
+            Restore(TEST_LARGE_PIXELS.with(|counter| counter.replace(Some(Arc::clone(&self.0)))));
+        action()
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn with_large_budget<T>(limit: usize, action: impl FnOnce() -> T) -> T {
+    struct Restore<'a>(&'a std::cell::Cell<usize>, usize);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+    TEST_LARGE_BUDGET.with(|budget| {
+        let _restore = Restore(budget, budget.replace(limit));
+        action()
+    })
+}
+
 pub fn slot_key(slot: usize) -> String {
     format!("horizon_csl:gui/skin_slots/{slot}")
 }
@@ -37,6 +82,8 @@ pub struct HdImage {
     pub rgba: Vec<u8>,
     pub fractional_alpha: bool,
     large_bytes: usize,
+    #[cfg(test)]
+    test_large_pixels: Option<Arc<AtomicUsize>>,
 }
 
 impl HdImage {
@@ -48,33 +95,58 @@ impl HdImage {
             rgba: image.into_raw(),
             fractional_alpha: animation.fractional_alpha,
             large_bytes: 0,
+            #[cfg(test)]
+            test_large_pixels: None,
         }
     }
-    pub fn from_processed(image: image::RgbaImage, cape: bool) -> Option<Self> {
-        let (width, height) = image.dimensions();
+    pub(crate) fn keeps_hd((width, height): (u32, u32), cape: bool) -> bool {
         let supported = if cape {
             crate::texture::java_static_cape_layout((width, height))
                 || (width >= 64 && width % 64 == 0 && height >= 32 && height % 32 == 0)
         } else {
             width >= 64 && width % 64 == 0 && height == width
         };
-        if width.max(height) > MAX_TEXTURE_SIDE
-            || (width, height) == (64, if cape { 32 } else { 64 })
-            || !supported
-        {
+        supported && (width, height) != (64, if cape { 32 } else { 64 })
+    }
+
+    pub fn from_processed(image: image::RgbaImage, cape: bool) -> Option<Self> {
+        let (width, height) = image.dimensions();
+        if !Self::keeps_hd((width, height), cape) {
             return None;
         }
+        let side = width.max(height);
+        let image = if side > MAX_TEXTURE_SIDE {
+            let scale = |length| {
+                (u64::from(length) * u64::from(MAX_TEXTURE_SIDE)).div_ceil(u64::from(side)) as u32
+            };
+            image::imageops::resize(
+                &image, scale(width), scale(height), image::imageops::FilterType::Nearest,
+            )
+        } else {
+            image
+        };
+        let (width, height) = image.dimensions();
         let rgba = image.into_raw();
         let large_bytes = if width.max(height) > SLOT_SIZE {
             rgba.len()
         } else {
             0
         };
+        #[cfg(test)]
+        let test_large_pixels = TEST_LARGE_PIXELS.with(|counter| counter.borrow().clone());
         if large_bytes != 0 {
-            LARGE_PIXELS
+            #[cfg(test)]
+            let limit = TEST_LARGE_BUDGET.get();
+            #[cfg(not(test))]
+            let limit = LARGE_PIXEL_BUDGET;
+            #[cfg(test)]
+            let counter = test_large_pixels.as_deref().unwrap_or(&LARGE_PIXELS);
+            #[cfg(not(test))]
+            let counter = &LARGE_PIXELS;
+            counter
                 .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
                     used.checked_add(large_bytes)
-                        .filter(|next| *next <= LARGE_PIXEL_BUDGET)
+                        .filter(|next| *next <= limit)
                 })
                 .ok()?;
         }
@@ -85,6 +157,8 @@ impl HdImage {
             rgba,
             fractional_alpha,
             large_bytes,
+            #[cfg(test)]
+            test_large_pixels,
         })
     }
 
@@ -96,7 +170,11 @@ impl HdImage {
 impl Drop for HdImage {
     fn drop(&mut self) {
         if self.large_bytes != 0 {
-            LARGE_PIXELS.fetch_sub(self.large_bytes, Ordering::AcqRel);
+            #[cfg(test)]
+            let counter = self.test_large_pixels.as_deref().unwrap_or(&LARGE_PIXELS);
+            #[cfg(not(test))]
+            let counter = &LARGE_PIXELS;
+            counter.fetch_sub(self.large_bytes, Ordering::AcqRel);
         }
     }
 }
@@ -111,25 +189,37 @@ struct Slots {
     revision: u64,
     owners: [Option<String>; TOTAL_SLOTS],
     kept: [bool; TOTAL_SLOTS],
+    drawn: [bool; TOTAL_SLOTS],
     presented: [Option<Sample>; TOTAL_SLOTS],
     composed: [bool; TOTAL_SLOTS],
 }
 
 impl Slots {
-    fn can_reclaim_extra_large(&self, revision: u64, location: &str) -> bool {
-        self.revision != revision
-            || self.owners[EXTRA_LARGE_SLOT].as_deref()
-                .is_none_or(|owner| owner == location || !self.kept[EXTRA_LARGE_SLOT])
+    fn promotion_slot(
+        &self, revision: u64, location: &str, tier: u32, available: impl Fn(usize) -> bool,
+    ) -> bool {
+        if revision < self.revision {
+            return false;
+        }
+        let mut eligible = (0..TOTAL_SLOTS).filter(|&slot| slot_size(slot) == tier && available(slot));
+        if revision > self.revision {
+            return eligible.next().is_some();
+        }
+        if let Some(slot) = self.owners.iter().position(|key| key.as_deref() == Some(location)) {
+            return slot_size(slot) == tier && available(slot);
+        }
+        eligible.any(|slot| self.owners[slot].is_none() || !self.kept[slot])
     }
 
     fn use_atlas(&mut self, revision: u64) {
-        if self.revision != revision {
+        if revision > self.revision {
             *self = Self { revision, ..Self::default() };
         }
     }
 
     fn release(&mut self, index: usize) -> Option<String> {
         self.kept[index] = false;
+        self.drawn[index] = false;
         self.presented[index] = None;
         self.composed[index] = false;
         self.owners[index].take()
@@ -142,6 +232,7 @@ impl Slots {
     fn next_frame(&mut self, drawn: &HashSet<String>) {
         for (index, owner) in self.owners.iter().enumerate() {
             self.kept[index] = owner.as_ref().is_some_and(|key| drawn.contains(key));
+            self.drawn[index] = self.kept[index];
         }
     }
 
@@ -156,10 +247,13 @@ impl Slots {
         place_host: impl FnOnce(&mut H) -> Option<R>,
     ) -> Option<(usize, Option<String>, R)> {
         self.use_atlas(revision);
+        if self.revision != revision {
+            return None;
+        }
         for index in 0..TOTAL_SLOTS {
-            if self.owners[index]
-                .as_deref()
-                .is_some_and(|key| !live(host, key) && key != location)
+            // 宿主别名可能先失效，上一帧仍可能引用原矩形。
+            if !self.drawn[index] && self.owners[index]
+                .as_deref().is_some_and(|key| !live(host, key) && key != location)
             {
                 self.release(index);
             }
@@ -183,27 +277,42 @@ impl Slots {
         };
         // 宿主拒绝时保留原所有者、别名和动画标记。
         let lease = place_host(host)?;
+        // 同一位置的重传仍使用原矩形，上一帧引用要保留到下次帧边界。
+        let was_drawn = existing.is_some() && self.drawn[slot];
         let old = self.release(slot).filter(|key| key != location);
         self.owners[slot] = Some(location.to_owned());
         self.kept[slot] = true;
+        self.drawn[slot] = was_drawn;
         Some((slot, old, lease))
     }
 }
 
-/// A compatibility alias is eligible for promotion when the real 2048
-/// rectangle becomes available. Preserve the previous frame's read protection.
-pub fn can_promote_extra_large(
+/// A compatible alias can be replaced when its tier has a usable rectangle.
+pub fn can_promote(
     revision: u64,
     location: &str,
     original: (u32, u32),
     displayed: (u32, u32),
-    slot_available: bool,
+    available: impl Fn(usize) -> bool,
 ) -> bool {
-    (1025..=MAX_TEXTURE_SIDE).contains(&original.0.max(original.1))
+    let side = original.0.max(original.1);
+    side <= MAX_TEXTURE_SIDE
         && displayed != original
         && displayed.0.max(displayed.1) <= 64
-        && slot_available
-        && SLOTS.try_lock().is_ok_and(|slots| slots.can_reclaim_extra_large(revision, location))
+        && SLOTS.try_lock().is_ok_and(|slots| {
+            slots.promotion_slot(revision, location, side.max(SLOT_SIZE).next_power_of_two(), available)
+        })
+}
+
+pub fn can_promote_head_alias(texture: &super::Texture, available: impl Fn(usize) -> bool) -> bool {
+    let Some(image) = texture.hd.as_ref() else {
+        return false;
+    };
+    let tier = image.width.max(image.height).max(SLOT_SIZE).next_power_of_two();
+    SLOTS.try_lock().is_ok_and(|slots| {
+        !slots.owners.iter().any(|owner| owner.as_deref() == Some(&texture.location))
+            && slots.promotion_slot(slots.revision, &texture.location, tier, available)
+    })
 }
 
 pub fn keep_live_extra_large(revision: u64, live: impl Fn(&str) -> bool) {
@@ -213,6 +322,10 @@ pub fn keep_live_extra_large(revision: u64, live: impl Fn(&str) -> bool) {
     {
         slots.kept[EXTRA_LARGE_SLOT] = true;
     }
+}
+
+pub fn accepts_revision(revision: u64) -> bool {
+    SLOTS.try_lock().is_ok_and(|slots| revision >= slots.revision)
 }
 
 pub fn extra_large_owner(revision: u64) -> Option<(String, bool)> {
@@ -227,6 +340,7 @@ static SLOTS: Mutex<Slots> = Mutex::new(Slots {
     revision: 0,
     owners: [const { None }; TOTAL_SLOTS],
     kept: [false; TOTAL_SLOTS],
+    drawn: [false; TOTAL_SLOTS],
     presented: [None; TOTAL_SLOTS],
     composed: [false; TOTAL_SLOTS],
 });
@@ -397,7 +511,9 @@ pub fn animate_slots<T>(
 pub fn next_frame(revision: u64, drawn: &HashSet<String>) {
     if let Ok(mut slots) = SLOTS.try_lock() {
         slots.use_atlas(revision);
-        slots.next_frame(drawn);
+        if slots.revision == revision {
+            slots.next_frame(drawn);
+        }
     }
 }
 
@@ -476,6 +592,87 @@ mod tests {
     use super::*;
 
     #[test]
+    fn oversized_static_skin_and_cape_preserve_scale_and_alpha() {
+        for (w, h, cape, expected) in [
+            (2112, 2112, false, (2048, 2048)),
+            (2080, 1040, true, (2048, 1024)),
+        ] {
+            let pixel = image::Rgba([25, 71, 126, 139]);
+            let source = image::RgbaImage::from_pixel(w, h, pixel);
+            let image = HdImage::from_processed(source, cape).expect("bounded HD image");
+            assert_eq!((image.width, image.height), expected);
+            assert_eq!(&image.rgba[..4], &pixel.0);
+            assert!(image.fractional_alpha);
+        }
+    }
+
+    #[test]
+    fn missing_host_alias_does_not_release_a_drawn_hd_rectangle() {
+        let mut slots = Slots::default();
+        let place = |slots: &mut Slots, revision, location, host_contains| {
+            slots.place(revision, location, 2048, &mut (), |_, _| host_contains,
+                |i| i == EXTRA_LARGE_SLOT, |_| Some(()))
+        };
+        assert!(place(&mut slots, 21, "old", true).is_some());
+        slots.next_frame(&HashSet::from(["old".into()]));
+        assert!(place(&mut slots, 21, "waiting", false).is_none());
+        assert_eq!(slots.owners[EXTRA_LARGE_SLOT].as_deref(), Some("old"));
+        slots.next_frame(&HashSet::new());
+        assert!(place(&mut slots, 21, "waiting", false).is_some());
+        assert_eq!(slots.owners[EXTRA_LARGE_SLOT].as_deref(), Some("waiting"));
+    }
+
+    #[test]
+    fn reupload_keeps_previous_draw_protection_when_the_host_alias_disappears() {
+        let mut slots = Slots::default();
+        let place = |slots: &mut Slots, location, host_contains| {
+            slots.place(
+                21,
+                location,
+                2048,
+                &mut (),
+                |_, _| host_contains,
+                |slot| slot == EXTRA_LARGE_SLOT,
+                |_| Some(()),
+            )
+        };
+        let resident = Some((EXTRA_LARGE_SLOT, None, ()));
+        assert_eq!(place(&mut slots, "old", true), resident);
+        slots.next_frame(&HashSet::from(["old".into()]));
+        assert_eq!(place(&mut slots, "old", true), resident);
+        assert_eq!(place(&mut slots, "waiting", false), None);
+        assert_eq!(slots.owners[EXTRA_LARGE_SLOT].as_deref(), Some("old"));
+
+        slots.next_frame(&HashSet::new());
+        assert_eq!(place(&mut slots, "waiting", false), resident);
+    }
+
+    #[test]
+    fn stale_atlas_update_does_not_reuse_new_generation_slots() {
+        let mut slots = Slots::default();
+        let place = |slots: &mut Slots, revision, location| {
+            slots.place(revision, location, 2048, &mut (), |_, _| true,
+                |i| i == EXTRA_LARGE_SLOT, |_| Some(()))
+        };
+        assert!(place(&mut slots, 21, "before").is_some());
+        assert!(place(&mut slots, 22, "after").is_some());
+        assert!(
+            slots.place(
+                21,
+                "stale",
+                2048,
+                &mut (),
+                |_, _| true,
+                |i| i == EXTRA_LARGE_SLOT,
+                |_| -> Option<()> { panic!("stale update must not call the host") },
+            ).is_none()
+        );
+        slots.use_atlas(21);
+        assert_eq!(slots.revision, 22);
+        assert_eq!(slots.owners[EXTRA_LARGE_SLOT].as_deref(), Some("after"));
+    }
+
+    #[test]
     fn original_two_k_skin_uses_a_dedicated_atlas_tier() {
         let mut image = image::RgbaImage::new(2048, 2048);
         image.put_pixel(2047, 2047, image::Rgba([23, 45, 67, 129]));
@@ -500,17 +697,17 @@ mod tests {
         };
         assert_eq!(place(&mut slots, 21, "departing"), Some((EXTRA_LARGE_SLOT, None, ())));
         slots.next_frame(&HashSet::from(["departing".into()]));
-        assert!(!slots.can_reclaim_extra_large(21, "waiting"));
+        assert!(!slots.promotion_slot(21, "waiting", 2048, |_| true));
         assert_eq!(place(&mut slots, 21, "waiting"), None);
         slots.next_frame(&HashSet::from(["waiting".into()]));
-        assert!(slots.can_reclaim_extra_large(21, "waiting"));
+        assert!(slots.promotion_slot(21, "waiting", 2048, |_| true));
         assert_eq!(place(&mut slots, 21, "waiting"),
             Some((EXTRA_LARGE_SLOT, Some("departing".into()), ())));
-        assert!(!slots.can_reclaim_extra_large(21, "departing"));
+        assert!(!slots.promotion_slot(21, "departing", 2048, |_| true));
         slots.use_atlas(22);
         assert!(slots.owners[EXTRA_LARGE_SLOT].is_none());
         assert_eq!(place(&mut slots, 22, "waiting"), Some((EXTRA_LARGE_SLOT, None, ())));
-        assert!(!slots.can_reclaim_extra_large(22, "departing"));
+        assert!(!slots.promotion_slot(22, "departing", 2048, |_| true));
     }
 
     #[test]
@@ -575,6 +772,10 @@ mod tests {
     fn host_decline_does_not_commit_replacement_in_the_same_frame() {
         let mut slots = Slots::default();
         let (index, _) = slots.choose_small(21, "old", |_| true).unwrap();
+        let clip = Animation::from_sheet(image::RgbaImage::new(64, 64), br#"{"animation":{}}"#)
+            .unwrap();
+        let sample = clip.sample(1);
+        slots.presented[index] = Some(sample);
         slots.composed[index] = true;
         slots.next_frame(&HashSet::new());
         assert_eq!(
@@ -582,10 +783,16 @@ mod tests {
             None
         );
         assert_eq!(slots.owners[index].as_deref(), Some("old"));
+        assert!(!slots.needs_upload(index, sample));
         assert!(slots.composed[index]);
+        assert_eq!(
+            slots.place(21, "new", SLOT_SIZE, &mut (), |_, _| true, |slot| slot == index, |_| Some(())),
+            Some((index, Some("old".into()), ()))
+        );
+        assert!(slots.needs_upload(index, sample));
+        assert!(!slots.composed[index]);
         slots.use_atlas(22);
         assert!(slots.owners.iter().all(Option::is_none));
-        assert!(!slots.composed[index]);
     }
 
     #[test]

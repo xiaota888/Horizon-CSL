@@ -103,6 +103,7 @@ def build_fixtures(output, work, javac, api, classpath):
     for id, suffix, overrides in (
         ("first", "jar", {}),
         ("second", "zip", {"fixture/binary.bin": bytes(range(256))}),
+        ("discovery", "zip", {"fixture/discovery": b"1"}),
         ("init-failure", "jar", {"fixture/init-failure": b"1"}),
         ("discovery-failure", "zip", {SERVICE: b"fixture.Missing\n"}),
         ("implicit-dependency", "jar", {

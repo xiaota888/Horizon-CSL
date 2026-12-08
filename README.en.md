@@ -1,74 +1,86 @@
-<h1 align="center">Horizon CSL</h1>
+# Horizon CSL
 
-<p align="center"><strong>A native Rust skin loader for Horizon, based on the core behavior of CustomSkinLoader.</strong></p>
+<p align="center"><strong>A native Rust client texture loader for Horizon</strong></p>
 
 <p align="center">
-  <a href="#version-and-status"><img src="https://img.shields.io/badge/Version-0.3.0%20development-2f6feb" alt="Version 0.3.0 development"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-57606a" alt="License GPL-3.0-only"></a>
-  <a href="#verified-environments"><img src="https://img.shields.io/badge/Minecraft-26.3-238636" alt="Minecraft 26.3"></a>
-  <a href="#verified-environments"><img src="https://img.shields.io/badge/Horizon-f1bb66f-8250df" alt="Horizon f1bb66f"></a>
-  <a href="#build-and-tests"><img src="https://img.shields.io/badge/Language-Rust-a23b14" alt="Language Rust"></a>
+  <a href="#version-and-status"><img src="https://img.shields.io/badge/0.3.0--alpha.1-Pre--release_preparation-516778" alt="0.3.0-alpha.1 pre-release preparation"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-57606a" alt="GPL-3.0-only"></a>
 </p>
 
-<p align="center"><a href="README.md">简体中文</a></p>
+<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
-[Features](#features) · [Install](#installation-and-downloads) · [Providers](#providers-and-skin-servers) · [Configuration](#configuration-and-local-skins) · [Limitations](#known-limitations) · [Build](#build-and-tests) · [Contributing](#development-and-contributions) · [Contact](#feedback-and-contact)
+[Install and upgrade](#installation-and-upgrades) · [Features](#features) · [Providers and configuration](#providers-and-configuration) · [Known limitations](#known-limitations) · [Build and verification](#build-and-verification) · [Contact](#feedback-and-contact)
+
+Horizon CSL brings player skins, capes, separate Elytra wings, and player head textures to Horizon. It follows Java CustomSkinLoader v15.1, supports verified skin-server protocols and local PNGs, and can reuse compatible CSL configurations.
+
+<p align="center"><img src="docs/media/alpha.1-cape.webp" width="896" alt="A player wearing a custom cape in a Horizon single-player world on Windows"></p>
+<p align="center"><sub>In-game capture from the pinned Horizon build · Custom cape in a Windows single-player world</sub></p>
 
 ## Version and status
 
-> [!NOTE]
-> **Horizon CSL 0.3.0 development**
->
-> Targets Minecraft Java 26.3 and Horizon `f1bb66f` (Native API 0.2). This branch starts from 0.2.9 Preview.2, the latest public download.
+> [!IMPORTANT]
+> **0.3.0-alpha.1 is in pre-release preparation for testers who can work with the known limitations.** The current public download is **0.2.9 Preview.2**. The Horizon LAN sender issue with player head items still blocks the RC. [Download Preview.2](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.2.9-preview.2) · [Alpha.1 pre-release notes](docs/releases/0.3.0-alpha.1.en.md)
 
-Horizon CSL is an independent client mod based on Java CustomSkinLoader v15.1. It loads player skins, capes, separate Elytra textures, and player head textures, and works with verified CSL configurations and skin-server interfaces.
+Alpha.1 fixes two reproducible issues. An approved, uniquely matched auto-discovered Java provider keeps its startup settings when ordinary Loader options are edited during play and applies the new values after restart. A valid animated cape shows the first physical frame of its PNG when its residency budget is exhausted, and a later refresh can request budget again. [Changelog](CHANGELOG.en.md)
+
+## Installation and upgrades
+
+### Supported environments
+
+Use the **official Horizon Launcher**, **Minecraft Java 26.3**, **Native API 0.2**, and pinned Horizon build **`f1bb66f353cf67f2aa4665293fc75c8d91186fc7`**. Fabric, Forge, and NeoForge instances use the separate Java CustomSkinLoader distribution. [Horizon website](https://playhorizon.dev/) · [Build guide](BUILD.md)
+
+| Environment | Alpha pre-release verification |
+| --- | --- |
+| Windows x64 | Pinned SDK check, HMOD packaging, official Launcher Native Build, and a single-player in-game check passed |
+| Ubuntu WSL2 x86_64 | Pinned SDK check, HMOD packaging, and official Launcher Native Build passed. No game session was run in this round |
+| Native Linux with hardware Vulkan, macOS, mobile, and other launchers | Equivalent in-game verification is pending. See below for the status of NCLR Native and WASM |
+
+### Install
+
+1. Create or clone a test instance in the official Launcher with the Minecraft and Horizon builds listed above.
+2. Download the `.hmod` for your chosen version from GitHub Releases. Compare its SHA-256 with `SHA256SUMS.txt` from the same release. The source ZIP is available for review or local builds. [Public release files](https://github.com/xiaota888/Horizon-CSL/releases)
+3. Open **Mods** in the instance, import the `.hmod`, and enable it. Verify the source, approve native code when prompted, and run **Native Build**. The HMOD contains source code, which the Launcher compiles for your platform with the pinned SDK.
+4. Start the instance and check skins and capes in a single-player world. The first lookup creates `CustomSkinLoader/CustomSkinLoader.json` under the instance player directory. [Configuration reference](docs/configuration.md)
+
+### Upgrade from Preview.2 or roll back
+
+1. Close the game. Back up the instance or make a copy for testing. Keep the old HMOD, `CustomSkinLoader/`, and any `caches/horizon-csl/` data you want to retain.
+2. Disable the old CSL package in the test instance, import the target HMOD, and rerun **Native Build**. Compatible configurations retain source order, disabled entries, extension fields, and explicitly empty lists. Java Worker installation, versions, dependencies, and source options apply after restart. Disabling or removing an entry, or revoking its approval, can invalidate the old source while the game is running.
+3. To roll back, close the instance, restore the backup and previous HMOD, and rerun **Native Build** for the previous version. [Configuration and recovery](docs/configuration.md) · [Java Worker guide](docs/java-worker.md)
 
 ## Features
 
-| Feature | Implementation | Verification |
-| --- | --- | --- |
-| Player skins and capes | Supported PNG layouts, models, UV texture coordinates, and bounded `.mcmeta` animation frame sheets | Preview.2 covers automated regression and pixel comparisons. In-game verification for 0.3.0 is pending |
-| Separate Elytra textures | Elytra loads, caches, and falls back separately from skins and capes | Prior in-game evidence on both platforms with the pinned Horizon build |
-| Player heads | Block and item Profile handling, including the legacy Authlib U+0020 single-space name | Prior block evidence. Item acceptance covers the isolated sender with the component 72 fix |
-| Profiles and signatures | Profile retrieval and checks for texture properties, signatures, UUIDs, and per-slot sources | Regression tests passed on both platforms. Public Secure Profile player rosters remain unverified |
-| Caching and asynchronous work | HTTP caching, trusted Java ProfileCache import, request deduplication, and late-result isolation | Both platforms cover cache continuity, per-slot revocation, session epochs, and texture revisions |
-| Resource packs and atlas | Texture overrides, dynamic allocation, and reload | Prior in-game tests cover stacked packs and textures shared by multiple identities. Strict same-frame Vulkan destruction remains unquantified |
-| ProviderPlugins and configuration | Schema 1 declarative providers, default sources, custom entries, and ExtraList | Both platforms cover configuration and protocol tests. Public provider availability is tracked separately |
-
-## Verified environments
-
-| Environment | Preview.2 build verification | Preview.2 in-game check |
-| --- | --- | --- |
-| Windows x64 | SDK, HMOD, and Native passed | Deferred for this preview |
-| Linux x86_64 (WSL) | SDK, HMOD, and Native passed | Deferred for this preview |
-| Linux hardware Vulkan and native macOS | No acceptance result for these environments | Unverified |
-| NCLR and other Horizon-compatible launchers | Only the documented build checks apply | Actual loading and full compatibility remain unverified |
-
-Fabric, Forge, and NeoForge are loaders for Java CustomSkinLoader. This mod requires the Horizon Native environment listed above.
-
-## Installation and downloads
-
-Download Horizon CSL 0.2.9 Preview.2 from the [GitHub Pre-release](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.2.9-preview.2).
-
-| File | Purpose |
+| Feature | Behavior and verification |
 | --- | --- |
-| [Horizon-CSL-0.2.9-Preview.2.hmod](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/Horizon-CSL-0.2.9-Preview.2.hmod) | Mod package for the Horizon Launcher |
-| [Horizon-CSL-0.2.9-Preview.2-source.zip](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/Horizon-CSL-0.2.9-Preview.2-source.zip) | Archived source for this build |
-| [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/SHA256SUMS.txt) | SHA-256 checksum manifest |
-| [RELEASE_NOTES.md](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.2.9-preview.2/RELEASE_NOTES.md) | Release notes |
+| Player skins and HD textures | Handles supported PNG layouts, wide and slim models, and skin transparency. The pinned Windows Launcher recorded a 2048 × 2048 texture upload. Atlas budgets govern residency and fallback |
+| Capes and Elytra | Supports verified static cape layouts and bounded `.mcmeta` frame layouts. A Windows single-player run showed two cape frames. Earlier footage shows custom local Elytra wings. Wings and capes have separate texture slots |
+| Player heads | Resolves block and item profiles, including the U+0020 single-space name used by legacy Authlib. Item rendering depends on the host receiving the full `minecraft:profile` component |
+| Profiles and caching | Checks UUIDs, signatures, and source policy for each slot, merges valid results, deduplicates asynchronous requests, and discards stale results. Supports HTTP caching and optional trusted Java ProfileCache imports |
+| Resource packs and atlas | Earlier verification covers stacked packs, reloads, and atlas cleanup. Texture preparation runs outside the render path. Results are checked against the session, configuration generation, and player texture revision |
+| Provider extensions | Supports declarative schema 1 `ProviderPlugins` and locally reviewed and approved Java JARs or ZIPs that implement the supported SPI. The optional Java Worker is installed separately and uses Java 21 |
 
-1. Use the official Horizon Launcher to prepare Minecraft Java 26.3 and pinned Horizon build `f1bb66f353cf67f2aa4665293fc75c8d91186fc7`.
-2. Open **Mods** in a test instance and import and enable the `.hmod`. Verify its source, approve native code when the Launcher prompts, and run **Native Build**.
-3. Start the instance. The Launcher compiles the native mod for the current platform with the pinned SDK. [Build guide](BUILD.md) · [Preview release notes](PREVIEW_RELEASE_NOTES.md)
+### How textures are loaded
 
-## Providers and skin servers
+```mermaid
+flowchart TD
+  host["Horizon client captures player profiles"] --> snapshot["Identity and texture property snapshot"]
+  snapshot --> resolve["Background resolver queries sources in order"]
+  inputs["Local PNGs, skin servers, and optional Java providers"] --> resolve
+  resolve --> prepare["Check Profile identity and slot sources, then decode PNGs"]
+  prepare --> gate["Client checks the session, config generation, and texture revision"]
+  gate --> render["Atlas and rendering for players, faces, and heads"]
+```
 
-The first-run configuration uses this order. Each texture slot takes the highest-priority result that is available and passes validation.
+[Threading and resource lifecycle](docs/architecture.md) · [Java v15.1 behavior comparison](docs/compatibility.md)
+
+## Providers and configuration
+
+Edit `CustomSkinLoader/CustomSkinLoader.json` under the instance player directory. The `loadlist` array defines source order, and `enabled: false` disables an entry. If a configuration edit cannot be loaded, the client keeps the last valid configuration. [Configuration reference](docs/configuration.md) · [Default source file](docs/CustomSkinLoader.default.json)
 
 <details>
 <summary>11 default providers in lookup order</summary>
 
-| Order | Source | Protocol |
+| Order | Provider | Protocol |
 | --- | --- | --- |
 | 1 | GameProfile | GameProfile |
 | 2 | Mojang | MojangAPI |
@@ -84,65 +96,49 @@ The first-run configuration uses this order. Each texture slot takes the highest
 
 </details>
 
-Custom entries can also use `CustomSkinAPIPlus`, `UniSkinAPI`, `WynntilsAPI`, or a registered `provider:<id>`. Follow the server's documentation for its API root, use HTTPS, and serve profile responses and PNGs through the selected protocol. The default ElyBy and CloakPlus plaintext HTTP endpoints each require exact authorization.
-
-Third-party services may return errors or encounter DNS failures. Use the logs to distinguish access-policy denials, provider configuration problems, and protocol parsing errors. [Configuration and schema 1 examples](docs/configuration.md) · [Default JSON](docs/CustomSkinLoader.default.json)
-
-## Configuration and local skins
-
-On the first lookup, the mod creates the UTF-8 file `CustomSkinLoader/CustomSkinLoader.json` under the **instance player directory**. You can start with an existing Java CSL configuration. Extensions, source order, disabled entries, and explicitly empty lists are preserved. If the mod cannot load a valid configuration at runtime, it keeps the last valid one.
-
-| Common field | Default |
-| --- | --- |
-| `enableTransparentSkin`, `enableCape`, `forceLoadAllTextures` | `true` |
-| `threadPoolSize` | `8` |
-| `cacheExpiry` | `30` seconds |
-| `enableLocalProfileCache` | `false` |
-
-Under `CustomSkinLoader/LocalSkin/`, place PNGs named after the player in `skins/`, `capes/`, or `elytras/`. `LocalSkin` starts eighth and can be moved in `loadlist`. Put one provider object in a `.json` or `.txt` file under `ExtraList/`. A successful config save marks the original file as `.imported`. [Full field reference, reload behavior, and recovery](docs/configuration.md)
-
-## Profile Cache
-
-`ProfileCache/` stores optional disk profiles and is disabled by default. Enable `enableLocalProfileCache` to allow recovery from trusted profiles under the current policy. Java ProfileCache imports validate each slot's source and preserve the original files.
-
-The HTTP cache is under `caches/horizon-csl/`. GET may revalidate cached responses under the current policy. POST does not use the HTTP cache. Offline recovery depends on cached content, purpose, source proof, and current configuration. [Cache cleanup](docs/configuration.md#皮肤站接入与缓存) · [Java v15.1 comparison](docs/compatibility.md)
+- **Local textures.** Place PNGs named after the player in `skins/`, `capes/`, or `elytras/` under `CustomSkinLoader/LocalSkin/`. Move `LocalSkin` in the list to set its priority. [Local paths and source examples](docs/configuration.md#本地纹理与-extralist)
+- **Skin servers.** Use the HTTPS API root published by the service. Profile responses and PNGs need to follow the selected protocol. Custom entries can also use `CustomSkinAPIPlus`, `UniSkinAPI`, `WynntilsAPI`, or a registered `provider:<id>`. The default ElyBy and CloakPlus HTTP endpoints each require exact authorization. DNS, service availability, and local access policy can affect results. [Integration and declarative providers](docs/configuration.md#皮肤站接入与缓存)
+- **Source imports.** Place a `.json` or `.txt` file containing one source object in `ExtraList/`. A successful configuration save marks the original as `.imported`. Trusted Java extensions use a separate Worker and local approval. [ExtraList configuration](docs/configuration.md#本地纹理与-extralist) · [Trusted Java providers](docs/java-worker.md)
+- **Caches.** The HTTP cache lives in `caches/horizon-csl/`. POST requests bypass it. Enable `enableLocalProfileCache`, which defaults to off, to fall back to trusted profiles under the current policy. Java ProfileCache imports verify each slot's source and preserve the originals. [Cache locations and cleanup](docs/configuration.md#皮肤站接入与缓存)
 
 ## Known limitations
 
 > [!WARNING]
-> **Player head items still depend on a fix in the official Horizon sender.** The pinned official sender can omit `minecraft:profile` (component 72), leaving head items without their inline texture profile. The isolated patched sender passed in-game acceptance on both platforms. The fix has yet to ship in the official sender, which remains a release blocker.
+> **The Horizon LAN sender can omit `minecraft:profile` (component 72) from player head items.** Players may see the default head. An isolated patched sender passed receipt, vanilla Java 26.3 decoding, and head rendering checks. End-to-end verification is pending on an official Horizon release containing the fix. [Upstream fix !21313](https://gitlab.com/horizon-rust/horizon/-/merge_requests/21313) · [Official Horizon release catalog](https://dl.playhorizon.dev/catalog.json)
 
-- **Platforms and public servers.** Linux in-game checks used WSLg software Vulkan. Linux hardware Vulkan, native macOS, real NCLR loading, and other Horizon-compatible launchers have yet to complete acceptance. Public multiplayer Secure Profile rosters also remain unverified.
-- **Compatibility and resources.** Java Loader JAR/ZIP and Java SPI compatibility is incomplete. General composition of animated cape frames with resource-pack wing textures and general fallback for textures above 1024 remain incomplete. Strict same-frame GPU resource release has yet to be quantified.
-- **Third-party sources.** Public Provider results depend on service availability, DNS, and local access policy.
+| Area | Evidence and coverage gaps |
+| --- | --- |
+| Secure Profile and Tab | The pinned Launcher verified signatures from a live authenticated roster, and a screenshot shows a Tab avatar. The live rejection path still needs authorized negative samples. The connection between the signed skin and the rendered Tab pixels remains unconfirmed, and further attempts have stopped |
+| Official signed Elytra | Earlier footage shows custom local wings. Two live rosters lacked an Elytra slot. A genuine Mojang-signed positive sample with a separate Elytra texture is still needed |
+| Java v15.1 production compatibility | Controlled JAR/ZIP and synthetic-cache tests exist. Traceable historical production ProfileCache originals, authorized third-party production SPI archives, and real callback evidence are still needed. The current integration uses a separate Worker per provider |
+| GPU memory | In the controlled RTX 5070 Ti rerun, median phase-aligned WDDM dedicated process memory increased by **78.70 MiB**. All tracked Vulkan objects and bound device memory were released. The cause of the increase and physical VRAM reclamation remain unresolved. Further attempts have stopped |
+| Launcher and Worker boundaries | NCLR Native/WASM verification is paused pending an upstream reply. The Windows AppContainer/LPAC isolation approach is paused. Same-directory hard linking was denied in the isolated MXC copy and related attempts stopped. Production Worker changes take effect on restart, and live migration is disabled |
+| Cape budget and sidecar interaction | If the budget is exhausted on first load and the same PNG's `.mcmeta` sidecar later becomes denied or temporarily unavailable, the full sheet may replace the first-frame fallback. This sequence was identified by static review and still needs reproduction |
 
-[Known limitations and reproduction notes](KNOWN_ISSUES.md)
+This round leaves Linux gameplay, other launchers in-game, and sustained multiplayer resource pressure open. [Alpha.1 pre-release notes](docs/releases/0.3.0-alpha.1.en.md) · [Full known-issues list](KNOWN_ISSUES.md) · [Worker platform boundaries](docs/java-worker-isolation.md)
 
-## Build and tests
+## Build and verification
 
-Use Rust `1.99.1`, the supplied `Cargo.lock`, and the pinned Horizon SDK. Build tooling includes `cargo horizon-mod check` and `cargo horizon-mod build`. See the [build guide](BUILD.md) for dependencies, full commands, and output paths on Windows and Linux.
+Use Rust **1.99.1**, the supplied `Cargo.lock`, and the pinned Horizon SDK. Run these commands in a workspace with the build prerequisites in place. [Windows and Linux prerequisites](BUILD.md)
 
-| Check | Windows | Linux WSL |
-| --- | --- | --- |
-| Rust tests | 210 passed | 210 passed |
-| Build-tool tests | 16 passed | 16 passed |
-| SDK check, HMOD build, and Native build | Passed | Passed |
-| `cargo fmt --check` | Baseline formatting differences | Baseline formatting differences |
-| Clippy | Completed with warnings | Completed with warnings |
+```sh
+cargo horizon-mod check
+cargo test --locked --lib
+cargo horizon-mod build
+```
 
-The 0.3.0 development baseline carries forward the 219 Rust cases and 16 tool tests from Preview.2. GPU and in-game verification are deferred. [Test scope](docs/test-report.md)
-
-## Development and contributions
-
-Include reproduction steps and verification results with proposed changes. Describe effects on configuration, default sources, cache authorization, or host interfaces where relevant. [Contribution guide](CONTRIBUTING.md)
+Cargo tests cover Rust library logic. The official Launcher **Native Build** validates compilation and linking at the host injection points. Pre-release verification also ran the separately provisioned Java 21 Worker fixtures on Windows and observed cape frame changes and an HD texture upload in a real single-player session. [Platform matrix and verification scope](docs/releases/0.3.0-alpha.1.en.md) · [Build outputs](BUILD.md#native-模组和产物)
 
 ## Feedback and contact
 
-- **Feedback email** [522220599@qq.com](mailto:522220599@qq.com)
-- **QQ** 522220599
+- **Author and maintainer** [xiaota888](https://github.com/xiaota888)
+- **Project home** [xiaota888/Horizon-CSL](https://github.com/xiaota888/Horizon-CSL)
+- **Bug and compatibility reports** [GitHub Issues](https://github.com/xiaota888/Horizon-CSL/issues)
+- **Email** [522220599@qq.com](mailto:522220599@qq.com)
+- **QQ: 522220599**
 
-Use these contacts for bug reports, feature suggestions, compatibility issues, skin-server integration, help using the mod, and other project discussions. Include your version, Horizon build, Provider type, reproduction steps, and relevant log excerpts.
+Please include the CSL version, Horizon build, OS and renderer, provider type, reproduction steps, and log excerpts with account credentials removed. [Contribution guide](CONTRIBUTING.md)
 
 ## Licensing and attribution
 
-Horizon CSL is licensed under GPL-3.0-only and retains CustomSkinLoader's original copyright and license. Obtain the Horizon SDK separately under its own license. The project is independently maintained and has no official affiliation with the CustomSkinLoader team, Horizon upstream, Mojang, or Microsoft. [License](LICENSE) · [Attribution](NOTICE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+Horizon CSL is released under **GPL-3.0-only** and preserves the original MCCustomSkinLoader v15.1 copyright and license. Obtain the Horizon SDK separately through official channels. xiaota888 maintains this project independently. [License](LICENSE) · [Attribution](NOTICE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

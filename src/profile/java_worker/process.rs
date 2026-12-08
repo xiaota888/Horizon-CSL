@@ -347,7 +347,9 @@ impl Session {
                     "unsupported Java Worker IPC or JDK (requires JDK 21)".into(),
                 ));
             }
-            let register_args = if plan.schema == 2 {
+            let register_args = if plan.discovered {
+                vec!["discover".into()]
+            } else if plan.schema == 2 {
                 vec!["locked".into(), plan.dependencies.len().to_string()]
             } else {
                 Vec::new()

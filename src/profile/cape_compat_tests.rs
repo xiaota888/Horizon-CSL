@@ -140,6 +140,34 @@ fn stage2_missing_or_invalid_metadata_preserves_the_full_cape() {
 }
 
 #[test]
+fn stage2_animation_budget_fallback_keeps_safe_frame_and_retries() {
+    use crate::texture::cape_animation::with_animation_budget;
+
+    let textures = Textures::default();
+    let cancel = AtomicBool::new(false);
+    let sheet = RgbaImage::from_fn(128, 192, |x, y| match y / 64 {
+        0 => Rgba([255, 0, 0, 255]),
+        1 if texture::in_elytra_uv(128, 64, x, y % 64) => Rgba([0, 255, 0, 255]),
+        2 if !texture::in_elytra_uv(128, 64, x, y % 64) => Rgba([0, 0, 255, 255]),
+        _ => Rgba([0, 0, 0, 0]),
+    });
+    let png = png(&sheet);
+    let metadata = br#"{"animation":{"frames":[2,1]}}"#;
+    let (fallback, _) = with_animation_budget(0, || {
+        textures.prepare(&png, 1, true, Some(metadata), &cancel).unwrap()
+    });
+    assert!(fallback.animation.is_none());
+    let hd = fallback.hd.as_ref().unwrap();
+    assert_eq!((hd.width, hd.height), (128, 64));
+    assert_eq!(hd.rgba.as_slice(), &sheet.as_raw()[..128 * 64 * 4]);
+    assert!(!fallback.elytra_pixels);
+
+    let (recovered, _) = textures.prepare(&png, 1, true, Some(metadata), &cancel).unwrap();
+    assert!(recovered.animation.is_some());
+    assert_ne!(recovered.location, fallback.location);
+}
+
+#[test]
 fn stage2_valid_cape_metadata_controls_upload_frames_and_playback() {
     use crate::horizon::hd_atlas;
     use std::collections::HashSet;
@@ -235,6 +263,31 @@ fn stage2_valid_cape_metadata_controls_upload_frames_and_playback() {
 }
 
 #[test]
+fn two_k_skin_preserves_rgba_in_the_large_image_and_compatibility_image() {
+    let translucent = [15, 30, 60, 139];
+    let transparent = [91, 120, 17, 0];
+    let source = RgbaImage::from_fn(2048, 2048, |_, y| {
+        Rgba(if y < 1024 { translucent } else { transparent })
+    });
+    let budget = crate::horizon::hd_atlas::IsolatedLargeBudget::default();
+    let (skin, _) = budget.run(|| {
+        Textures::default()
+            .prepare(&png(&source), 0, true, None, &AtomicBool::new(false))
+            .unwrap()
+    });
+    let large = skin.hd.unwrap();
+    assert_eq!((large.width, large.height), (2048, 2048));
+    assert_eq!(
+        (&large.rgba[..4], &skin.rgba[..4]),
+        (translucent.as_slice(), translucent.as_slice())
+    );
+    assert_eq!(
+        (&large.rgba[large.rgba.len() - 4..], &skin.rgba[skin.rgba.len() - 4..]),
+        (transparent.as_slice(), transparent.as_slice())
+    );
+}
+
+#[test]
 fn post_preview_fractional_static_cape_preserves_original_pixels() {
     for (w, h) in [(224, 112), (288, 144)] {
         let original = patterned(w, h);
@@ -278,10 +331,139 @@ fn post_preview_fractional_plain_cape_pack_and_large_fallback() {
     let (texture, _) = Textures::default()
         .prepare(&png(&large), 1, true, None, &AtomicBool::new(false))
         .unwrap();
-    assert!(texture.hd.is_none());
+    let scaled = texture.hd.as_ref().expect("oversized cape retains bounded HD");
+    assert_eq!((scaled.width, scaled.height), (2048, 1024));
+    assert_eq!(&scaled.rgba[..4], &[18, 45, 66, 255]);
     assert_eq!(texture.rgba.len(), 64 * 64 * 4);
     assert_eq!(&texture.rgba[..4], &[18, 45, 66, 255]);
     assert!(pack_wings::compose_fractional(large.as_raw(), large.dimensions(),
         &pack_wings::pack_wing_bytes(&wings)).is_none());
+}
+
+#[test]
+fn concurrent_hd_skin_requests_share_a_live_decode_and_release_pixels() {
+    let textures = Textures::default();
+    let cancel = AtomicBool::new(false);
+    let shared = png(&RgbaImage::from_pixel(2048, 2048, Rgba([4, 148, 233, 255])));
+    let ready = std::sync::Barrier::new(4);
+    let decoded = std::thread::scope(|scope| {
+        let requests: Vec<_> = (0..4)
+            .map(|_| scope.spawn(|| {
+                ready.wait();
+                textures.prepare(&shared, 0, true, None, &cancel).unwrap().0
+            }))
+            .collect();
+        requests.into_iter().map(|request| request.join().unwrap()).collect::<Vec<_>>()
+    });
+    let image = decoded[0].hd.as_ref().unwrap();
+    let weak = Arc::downgrade(image);
+    assert!(decoded.iter().all(|skin| {
+        skin.hd.as_ref().is_some_and(|other| Arc::ptr_eq(image, other))
+            && skin.location == decoded[0].location
+    }));
+    assert_eq!((image.width, image.height), (2048, 2048));
+    drop(decoded);
+    assert!(weak.upgrade().is_none());
+    let (fresh, _) = textures.prepare(&shared, 0, true, None, &cancel).unwrap();
+    assert_eq!(fresh.hd.as_ref().unwrap().width, 2048);
+}
+
+#[test]
+fn distinct_two_k_skin_requests_exhaust_budget_until_final_owner_releases() {
+    use crate::horizon::hd_atlas::IsolatedLargeBudget;
+
+    let budget = IsolatedLargeBudget::default();
+    let textures = Textures::default();
+    let cancel = AtomicBool::new(false);
+    let colors = [
+        [12, 34, 56, 255],
+        [61, 72, 83, 255],
+        [101, 112, 123, 255],
+        [141, 152, 163, 255],
+        [181, 192, 203, 255],
+    ];
+    let images = colors.map(|color| png(&RgbaImage::from_pixel(2048, 2048, Rgba(color))));
+    let prepare = |bytes: &[u8]| {
+        budget.run(|| textures.prepare(bytes, 0, true, None, &cancel).unwrap().0)
+    };
+    let ready = std::sync::Barrier::new(4);
+    let mut resident = std::thread::scope(|scope| {
+        let requests: Vec<_> = images[..4]
+            .iter()
+            .map(|bytes| {
+                let prepare = &prepare;
+                let ready = &ready;
+                scope.spawn(move || {
+                    ready.wait();
+                    prepare(bytes)
+                })
+            })
+            .collect();
+        requests
+            .into_iter()
+            .map(|request| request.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    for (skin, color) in resident.iter().zip(&colors[..4]) {
+        let image = skin.hd.as_ref().expect("each distinct skin fits in the 64 MiB budget");
+        assert_eq!((image.width, image.height), (2048, 2048));
+        assert_eq!(image.rgba.len(), 16 * 1024 * 1024);
+        assert_eq!(&image.rgba[..4], color);
+    }
+
+    let check_fallback = || {
+        let skin = prepare(&images[4]);
+        assert!(skin.hd.is_none(), "four live images leave no space for the fifth");
+        assert_eq!(skin.rgba.len(), 64 * 64 * 4);
+        assert_eq!(&skin.rgba[..4], &colors[4]);
+        skin
+    };
+    let fallback = check_fallback();
+    let first_owner = resident.pop().unwrap();
+    let last_owner = prepare(&images[3]);
+    let shared = last_owner.hd.as_ref().unwrap();
+    assert!(Arc::ptr_eq(first_owner.hd.as_ref().unwrap(), shared));
+    let retired = Arc::downgrade(shared);
+    std::thread::spawn(move || drop(first_owner)).join().unwrap();
+    assert!(retired.upgrade().is_some());
+    assert_eq!(check_fallback().location, fallback.location);
+
+    std::thread::spawn(move || drop(last_owner)).join().unwrap();
+    assert!(retired.upgrade().is_none());
+    let promoted = prepare(&images[4]);
+    let image = promoted.hd.as_ref().expect("retry fits after the final owner releases");
+    assert_ne!(promoted.location, fallback.location);
+    assert_eq!((image.width, image.height), (2048, 2048));
+    assert_eq!(&image.rgba[..4], &colors[4]);
+    assert!(resident.iter().all(|skin| skin.hd.is_some()));
+}
+
+#[test]
+fn hd_prepare_recovers_after_budget_pressure_and_rejects_bad_png() {
+    use crate::horizon::hd_atlas;
+    let textures = Textures::default();
+    let cancel = AtomicBool::new(false);
+    let red = png(&RgbaImage::from_pixel(512, 256, Rgba([190, 8, 25, 141])));
+    let green = png(&RgbaImage::from_pixel(512, 256, Rgba([9, 188, 27, 202])));
+    assert!(textures.prepare(b"corrupt PNG", 1, true, None, &cancel).is_err());
+    let (low, _) = hd_atlas::with_large_budget(0, || {
+        textures.prepare(&red, 1, true, None, &cancel).unwrap()
+    });
+    assert!(low.hd.is_none());
+    assert_eq!(&low.rgba[..4], &[190, 8, 25, 141]);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| textures.prepare(&red, 1, true, None, &cancel).unwrap());
+        let second = scope.spawn(|| textures.prepare(&green, 1, true, None, &cancel).unwrap());
+        let (red, _) = first.join().unwrap();
+        let (green, _) = second.join().unwrap();
+        assert_ne!(red.location, low.location);
+        assert_ne!(red.location, green.location);
+        assert_eq!(&red.hd.unwrap().rgba[..4], &[190, 8, 25, 141]);
+        assert_eq!(&green.hd.unwrap().rgba[..4], &[9, 188, 27, 202]);
+    });
+    let classic = png(&RgbaImage::from_pixel(64, 32, Rgba([19, 31, 55, 255])));
+    let (ordinary, _) = textures.prepare(&classic, 1, true, None, &cancel).unwrap();
+    assert!(ordinary.hd.is_none());
+    assert_eq!(&ordinary.rgba[..4], &[19, 31, 55, 255]);
 }
 

@@ -12,7 +12,7 @@
 ## NCLR SDK 接收与 WASM 边界
 
 - 原始 `nclr-sdk-final.zip` 为 65,988,596 字节，SHA-256 为 `9c193a60a5f79f7801afdf9fdcdceb944363a676b18e45e5731e7619f00480cc`。NCLR 提交为 `b6a0203699ba72f8a30815b5a66061b86200af51`，Horizon 上游提交为 `69ab572dbd1bf2f2924a424f791014e09d9d0b50`。
-- SDK 保留在 `F:\Codex\Horizon-CSL\work\v025\targets\nclr-wasm\sdk\nclr-sdk-final`。`sdk-lock.json` 和 `std/` 均位于该根目录，SDK 源码在 `sdk-tree/`。相对路径以 `nclr-wasm` 目标目录为基准。
+- SDK 保留在 `<local-test-path>`。`sdk-lock.json` 和 `std/` 均位于该根目录，SDK 源码在 `sdk-tree/`。相对路径以 `nclr-wasm` 目标目录为基准。
 - `check-sdk.ps1 -SdkAbi 1` 输出 `ok`，两份 `.wasm` 成员的大小与 SHA-256 均各自匹配锁。`horizon-wasm-std-1.99.1.wasm` 的 SHA-256 为 `3e961c6b0eaac00c85b7c8d203b41165b6f6337cbf6592bbd5e0410d875ee1c1`，`horizon-wasm-std.wasm` 为 `123d39c44516ea2fed47f9a8099b5a96e35a675cf802a7e9aa4d149cb781296b`。锁中 `mod_abi=1` 与 SDK `MOD_ABI` 一致，历史 IPA 的 ABI 属于锁中声明，实际加载仍待验。
 - 已有独立 Rust 1.99.1 Windows MSVC 工具链，提交 `58cf8f9c35b355199727627d07ae34a4e2846d67`，`wasm32-unknown-unknown` 已安装。工具链先前的最小链接探针报告找不到 `link.exe`，指定路径仍无 `cargo-horizon-mod.exe`。公开 smoke 示例覆盖其自身入口，CSL 构建与客户端加载需单独验证。 [SDK 接收验证与 Host API 依据](../outputs/Horizon-CSL-0.2.5/NCLR-SDK-INTAKE-0.2.5_CN.md)
 
@@ -32,7 +32,7 @@
 在 Windows 上使用 Python 3.11 或更新版本，从权威仓库调用 `build-targets/stage.py`。`--refresh` 用上次同步清单检查人工改动，再验证临时拷贝并更新指定目标。`--horizon-sdk` 仅在官方目标缺少 SDK 时使用。`--nclr-sdk` 校验位于目标配置路径的 SDK。两套 NCLR staging 只同步共享 Core，目前无对应的 Cargo 与模组清单。
 
 ```powershell
-$targets = 'F:\Codex\Horizon-CSL\work\v025\targets'
+$targets = '<local-test-path>'
 python build-targets/stage.py horizon $targets --refresh
 python build-targets/stage.py nclr-native $targets --check
 python build-targets/stage.py nclr-wasm $targets --check

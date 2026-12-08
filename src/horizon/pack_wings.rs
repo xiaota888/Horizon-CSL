@@ -153,7 +153,7 @@ pub struct Composite {
 #[derive(Default)]
 struct Cache {
     revision: Option<u64>,
-    source: Vec<u8>,
+    source: Option<Vec<u8>>,
     recent: std::collections::VecDeque<(String, std::sync::Arc<Composite>)>,
 }
 
@@ -163,8 +163,8 @@ thread_local! {
 
 pub fn retire_atlas(revision: u64) {
     CACHE.with_borrow_mut(|cache| {
-        if cache.revision != Some(revision) {
-            *cache = Cache::default();
+        if cache.revision.is_none_or(|current| revision > current) {
+            *cache = Cache { revision: Some(revision), ..Cache::default() };
         }
     });
 }
@@ -175,18 +175,16 @@ pub fn clear_session() {
 
 pub fn cache_sample() -> (usize, usize) {
     CACHE.with_borrow(|cache| {
-        (cache.recent.len(), cache.source.len() + cache.recent.iter().map(|(_, image)| image.rgba.len()).sum::<usize>())
+        (cache.recent.len(), cache.source.as_ref().map_or(0, Vec::len)
+            + cache.recent.iter().map(|(_, image)| image.rgba.len()).sum::<usize>())
     })
 }
 
 pub fn load_atlas_wings(revision: u64, source: impl FnOnce() -> Vec<u8>) {
+    retire_atlas(revision);
     CACHE.with_borrow_mut(|cache| {
-        if cache.revision != Some(revision) {
-            *cache = Cache {
-                revision: Some(revision),
-                source: source(),
-                recent: Default::default(),
-            };
+        if cache.revision == Some(revision) && cache.source.is_none() {
+            cache.source = Some(source());
         }
     });
 }
@@ -201,7 +199,7 @@ pub fn animated_frame(
         if cache.revision != Some(revision) {
             return None;
         }
-        let wings = &cache.source;
+        let wings = cache.source.as_deref()?;
         let ww = u32::from_le_bytes(wings.get(..4)?.try_into().ok()?);
         let wh = u32::from_le_bytes(wings.get(4..8)?.try_into().ok()?);
         // Bound extra per-frame CPU work independently of the static HD tier.
@@ -225,13 +223,16 @@ pub fn compose_in_generation(
     use std::sync::Arc;
     load_atlas_wings(revision, source);
     CACHE.with_borrow_mut(|cache| {
+        if cache.revision != Some(revision) {
+            return None;
+        }
         if let Some(index) = cache.recent.iter().position(|(key, _)| key == location) {
             let entry = cache.recent.remove(index)?;
             let image = entry.1.clone();
             cache.recent.push_back(entry);
             return Some(image);
         }
-        let (width, height, rgba) = compose_fractional(cape, size, &cache.source)?;
+        let (width, height, rgba) = compose_fractional(cape, size, cache.source.as_deref()?)?;
         let image = Arc::new(Composite { width, height, rgba });
         while cache.recent.len() >= 4 || !cache.recent.is_empty()
             && cache.recent.iter().map(|(_, entry)| entry.rgba.len()).sum::<usize>()
@@ -288,6 +289,27 @@ pub fn large_slot_png(size: u32) -> &'static [u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_pack_generation_cannot_replace_reloaded_wings() {
+        clear_session();
+        let cape = image::RgbaImage::new(128, 64);
+        let wings = |color| pack_wing_bytes(&image::RgbaImage::from_pixel(192, 64, image::Rgba(color)));
+        let old = compose_in_generation(101, "cape", cape.as_raw(), cape.dimensions(),
+            || wings([176, 20, 30, 255])).unwrap();
+        retire_atlas(102);
+        assert_eq!(cache_sample(), (0, 0));
+        assert!(compose_in_generation(101, "cape", cape.as_raw(), cape.dimensions(),
+            || panic!("old atlas source must not be read")).is_none());
+        let current = compose_in_generation(102, "cape", cape.as_raw(), cape.dimensions(),
+            || wings([11, 58, 201, 255])).unwrap();
+        assert_ne!(old.rgba, current.rgba);
+        retire_atlas(101);
+        let again = compose_in_generation(102, "cape", cape.as_raw(), cape.dimensions(),
+            || panic!("current atlas source should be cached")).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&current, &again));
+        clear_session();
+    }
 
     #[test]
     fn atlas_swap_releases_cpu_composites_without_waiting_for_another_cape() {

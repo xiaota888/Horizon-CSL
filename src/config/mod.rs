@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 mod defaults;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use defaults::priority as builtin_source_priority;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -17,6 +19,8 @@ pub struct Config {
     pub cache_expiry: u64,
     pub force_update_skull: bool,
     pub enable_local_profile_cache: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub horizon_write_java_local_profile_cache: bool,
     pub enable_cache_auto_clean: bool,
     pub force_disable_cache: bool,
     pub horizon_security: crate::security::Policy,
@@ -48,6 +52,7 @@ impl Default for Config {
             cache_expiry: 30,
             force_update_skull: false,
             enable_local_profile_cache: false,
+            horizon_write_java_local_profile_cache: false,
             enable_cache_auto_clean: false,
             force_disable_cache: false,
             horizon_security: Default::default(),
@@ -68,6 +73,7 @@ impl Config {
             "enableLogStdOut",
             "forceUpdateSkull",
             "enableLocalProfileCache",
+            "horizonWriteJavaLocalProfileCache",
             "enableCacheAutoClean",
             "forceDisableCache",
         ] {
@@ -220,7 +226,7 @@ impl Source {
             ("name", true),
             ("type", true),
             ("model", true),
-            ("userAgent", false),
+            ("userAgent", true),
             ("apiRoot", false),
             ("sessionRoot", false),
             ("root", false),
@@ -347,6 +353,8 @@ impl Source {
 pub struct ConfigStore {
     current: Config,
     root: PathBuf,
+    #[cfg(not(target_arch = "wasm32"))]
+    generated: bool,
 }
 impl ConfigStore {
     pub fn open(root: &Path) -> Result<Self, String> {
@@ -354,6 +362,8 @@ impl ConfigStore {
         let mut store = Self {
             current: Config::default(),
             root: root.to_owned(),
+            #[cfg(not(target_arch = "wasm32"))]
+            generated: !root.join("CustomSkinLoader.json").exists(),
         };
         if root.join("CustomSkinLoader.json").exists() {
             if let Err(error) = store.read_config().map(|config| store.current = config) {
@@ -400,6 +410,26 @@ impl ConfigStore {
         }
         Ok(store)
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn generated(&self) -> bool {
+        self.generated
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn save_startup_defaults(&mut self, loadlist: Vec<Source>) -> Result<(), String> {
+        if !std::fs::read(self.root.join("CustomSkinLoader.json"))
+            .is_ok_and(|bytes| serde_json::to_vec_pretty(&self.current).is_ok_and(|current| bytes == current))
+        {
+            return Err("配置在扫描 Java 插件期间已修改".into());
+        }
+        let old = std::mem::replace(&mut self.current.loadlist, loadlist);
+        if let Err(error) = self.save() {
+            self.current.loadlist = old;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn current(&self) -> &Config {
         &self.current
     }

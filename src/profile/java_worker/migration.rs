@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Kit, Plan, Provider, Registry};
+use super::{Plan, Provider};
+#[cfg(test)]
+use super::{Kit, Registry};
+#[cfg(test)]
 use crate::config::{Config, java_provider_id};
 use crate::error::{Error, Result};
 use std::{
@@ -15,6 +18,7 @@ use std::{
 pub(super) struct Updates {
     candidates: BTreeMap<String, Candidate>,
     outcomes: BTreeMap<String, &'static str>,
+    restart_required: BTreeSet<String>,
 }
 
 struct Candidate {
@@ -47,7 +51,20 @@ impl Updates {
     }
 
     pub fn ids(&self) -> impl Iterator<Item = &String> {
-        self.outcomes.keys()
+        self.outcomes.keys().chain(
+            self.restart_required.iter().filter(|id| !self.outcomes.contains_key(*id))
+        )
+    }
+
+    pub fn defer_until_restart(&mut self, pending: BTreeSet<String>) {
+        for id in pending.difference(&self.restart_required) {
+            log::warn!("Horizon CSL Java Provider {id} 的更新需要重启客户端后生效");
+        }
+        self.restart_required = pending;
+    }
+
+    pub fn restart_required(&self, id: &str) -> bool {
+        self.restart_required.contains(id)
     }
 
     pub fn outcome(&self, id: &str) -> &'static str {
@@ -120,6 +137,7 @@ impl Updates {
     }
 }
 
+#[cfg(test)]
 impl Registry {
     /// Re-read the installation on the loader thread before entering the
     /// publish barrier. A removed approval is a revocation, not a rollback.
@@ -194,6 +212,7 @@ impl Registry {
     }
 }
 
+#[cfg(test)]
 enum Confirmation {
     Keep,
     Rollback(&'static str),

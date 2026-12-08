@@ -84,12 +84,14 @@ fn apply_players(value: (), game: &mut Game<'_>) {
             let resident = game.skin_slots.contains(&texture.location)
                 .then(|| atlas.sprites.get(&texture.location)).flatten();
             let upgrade = resident.zip(texture.hd.as_ref()).is_some_and(|(rect, hd)| {
-                hd_atlas::can_promote_extra_large(
+                hd_atlas::can_promote(
                     atlas.revision, &texture.location, (hd.width, hd.height),
                     rect.texels(atlas_size),
-                    hd.width.max(hd.height) > 1024 && atlas.sprites
-                        .get(&hd_atlas::slot_key(hd_atlas::EXTRA_LARGE_SLOT))
-                        .is_some_and(|slot| slot.texels(atlas_size) == (2048, 2048)),
+                    |slot| {
+                        let side = hd_atlas::slot_size(slot);
+                        atlas.sprites.get(&hd_atlas::slot_key(slot))
+                            .is_some_and(|rect| rect.texels(atlas_size) == (side, side))
+                    },
                 )
             });
             if resident.is_some() && !upgrade {

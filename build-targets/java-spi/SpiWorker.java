@@ -67,13 +67,7 @@ public final class SpiWorker {
                         SkinSiteProfile config, int priority) {}
 
     static Registration discover(URLClassLoader loader) {
-        var providers = ServiceLoader.load(ICustomSkinLoaderPlugin.class, loader).stream()
-                .filter(provider -> provider.type().getClassLoader() == loader)
-                .toList();
-        if (providers.size() != 1) {
-            throw new IllegalArgumentException("expected exactly one provider in the archive");
-        }
-        var plugin = providers.getFirst().get();
+        var plugin = plugin(loader);
         var provider = plugin.getProfileLoader();
         var defaults = plugin.getDefaultProfiles().stream()
                 .min(Comparator.comparingInt(ICustomSkinLoaderPlugin.IDefaultProfile::getPriority))
@@ -82,6 +76,16 @@ public final class SpiWorker {
         config.name = defaults.getName();
         defaults.updateSkinSiteProfile(config);
         return new Registration(provider, config, defaults.getPriority());
+    }
+
+    static ICustomSkinLoaderPlugin plugin(URLClassLoader loader) {
+        var providers = ServiceLoader.load(ICustomSkinLoaderPlugin.class, loader).stream()
+                .filter(provider -> provider.type().getClassLoader() == loader)
+                .toList();
+        if (providers.size() != 1) {
+            throw new IllegalArgumentException("expected exactly one provider in the archive");
+        }
+        return providers.getFirst().get();
     }
 
     private static void invoke(URLClassLoader loader, GameProfile identity) throws Exception {

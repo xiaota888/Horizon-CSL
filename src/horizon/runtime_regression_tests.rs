@@ -888,9 +888,16 @@ fn remote_cape_sidecar_uses_trusted_http_and_reuses_cached_animation() {
     }))
     .write_to(&mut png, image::ImageFormat::Png)
     .unwrap();
-    for metadata in [
-        Some(br#"{"animation":{"frames":[1,0],"frametime":2}}"#.as_slice()),
-        None,
+    let mut horizontal_png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(128, 32, |x, _| {
+        image::Rgba([if x < 64 { 17 } else { 91 }, 0, 0, 255])
+    }))
+    .write_to(&mut horizontal_png, image::ImageFormat::Png)
+    .unwrap();
+    for (image, metadata) in [
+        (&png, Some(br#"{"animation":{"frames":[1,0],"frametime":2}}"#.as_slice())),
+        (&horizontal_png, Some(br#"{"animation":{"width":64,"height":32,"frames":[1,0],"frametime":2}}"#.as_slice())),
+        (&png, None),
     ] {
         let replies = match metadata {
             Some(data) => ("200 OK", data.to_vec()),
@@ -900,7 +907,7 @@ fn remote_cape_sidecar_uses_trusted_http_and_reuses_cached_animation() {
             ),
         };
         let (address, requests) = crate::test_suite::network_tests::responses(vec![
-            ("200 OK", png.get_ref().clone()),
+            ("200 OK", image.get_ref().clone()),
             replies,
         ]);
         let mut config = Config::parse(&format!(r#"{{"loadlist":[{{"name":"Test","type":"Legacy","cape":"http://{address}/{{USERNAME}}.png?key=fixture"}}]}}"#)).unwrap();

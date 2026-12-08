@@ -10,6 +10,10 @@ fn store_hd_skin(
     }
     // 原生分配器保护本帧绘制引用。高清区域跟随原生槽回收，不改动普通皮肤的槽结构。
     let atlas = &mut game.gui.atlas;
+    let revision = atlas.revision;
+    if !hd_atlas::accepts_revision(revision) {
+        return Break(());
+    }
     let slots = &mut game.skin_slots;
     atlas
         .translucent
@@ -20,7 +24,6 @@ fn store_hd_skin(
     let image = hd_atlas::staged(location);
     let original = image.as_ref().map(|image| (image.width, image.height, image.rgba.as_slice()));
     let extra_large = original.is_some_and(|(w, h, _)| w.max(h) > 1024);
-    let revision = atlas.revision;
     let atlas_size = (atlas.width, atlas.height);
     let previous_size = atlas.sprites.get(location)
         .filter(|_| slots.contains(location)).map(|rect| rect.texels(atlas_size));
@@ -76,7 +79,7 @@ fn store_hd_skin(
                 }
             }
         }
-        if extra_large && previous_size.is_some() {
+        if original.is_some() && previous_size.is_some() {
             // A denied promotion must preserve the resident alias and its pixels.
             return Break(());
         }

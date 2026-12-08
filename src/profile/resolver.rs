@@ -293,6 +293,9 @@ pub struct Resolver {
     providers: Arc<OnceLock<std::result::Result<Pool, String>>>,
     java: Arc<java_worker::Registry>,
     java_task: Option<Arc<AtomicBool>>,
+    java_release: Arc<Mutex<Option<(java_worker::Release, Arc<java_worker::Registry>)>>>,
+    #[cfg(test)]
+    java_migration_for_test: bool,
 }
 
 type CapeMetadata = (Arc<[u8]>, Option<HttpProof>);
@@ -422,6 +425,9 @@ impl Resolver {
             providers: self.providers.clone(),
             java: self.java.clone(),
             java_task: self.java_task.clone(),
+            java_release: self.java_release.clone(),
+            #[cfg(test)]
+            java_migration_for_test: self.java_migration_for_test,
         }
     }
     pub fn new(root: PathBuf, cancel: Arc<AtomicBool>) -> Result<Self> {
@@ -450,6 +456,9 @@ impl Resolver {
             providers: Default::default(),
             java: Default::default(),
             java_task: None,
+            java_release: Default::default(),
+            #[cfg(test)]
+            java_migration_for_test: false,
         })
     }
 
@@ -458,26 +467,66 @@ impl Resolver {
         self.java_task = Some(task);
     }
 
-    fn java_registry(&mut self, config: &Config) -> Arc<java_worker::Registry> {
-        if self.java_task.is_none() {
+    #[cfg(test)]
+    pub(crate) fn enable_java_migration_for_test(&mut self) {
+        self.java_migration_for_test = true;
+    }
+
+    fn java_registry<'a>(&mut self, config: &'a Config) -> (Arc<java_worker::Registry>, std::borrow::Cow<'a, Config>) {
+        if self.java_task.is_some() {
+            return (self.java.clone(), std::borrow::Cow::Borrowed(config));
+        }
+        #[cfg(test)]
+        if self.java_migration_for_test {
             let mut next = java_worker::Registry::refresh(&self.root, config, &self.java);
             next.confirm_candidate_approvals(&self.java, config);
             next.confirm_candidate_liveness(&self.java);
             self.java.retire_missing(&next);
             self.java = Arc::new(next);
+            return (self.java.clone(), std::borrow::Cow::Borrowed(config));
         }
-        self.java.clone()
+        let mut state = self.java_release.lock().unwrap_or_else(|error| error.into_inner());
+        let (release, current) = if let Some((release, current)) = state.as_mut() {
+            let next = release.observe(&self.root, config, current);
+            current.retire_missing(&next);
+            *current = Arc::new(next);
+            (release, current)
+        } else {
+            let (release, registry) = java_worker::Release::prepare(
+                &self.root, &mut config.clone(), false, &self.cancel,
+            );
+            let (release, registry) = state.insert((release, Arc::new(registry)));
+            (release, registry)
+        };
+        self.java = current.clone();
+        (self.java.clone(), release.effective_config(config, current))
     }
 
     /// Returns sanitized Java Provider status for this resolver.
     pub fn java_provider_status(&self) -> serde_json::Value {
+        if self.java_task.is_none() {
+            let shared = self.java_release.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some((_, registry)) = shared.as_ref() {
+                return registry.diagnostics();
+            }
+        }
         self.java.diagnostics()
     }
 
     /// Reads a bounded resource from an enabled, locally approved Java Provider.
     /// Like Profile resolution, this operation belongs on a background thread.
     pub fn java_provider_resource(&mut self, config: &Config, source: &Source, path: &str) -> Result<Vec<u8>> {
-        let registry = self.java_registry(config);
+        let (registry, effective) = self.java_registry(config);
+        let source = if matches!(&effective, std::borrow::Cow::Owned(_))
+            && source.enabled()
+            && config.loadlist.iter().any(|requested| requested.fingerprint() == source.fingerprint())
+        {
+            effective.loadlist.iter()
+                .find(|active| active.enabled() && active.api == source.api)
+                .unwrap_or(source)
+        } else {
+            source
+        };
         registry.resource(source, path, self.java_task.as_ref().unwrap_or(&self.cancel))
     }
 
@@ -665,8 +714,9 @@ impl Resolver {
         } else {
             ""
         };
+        let (java, effective) = self.java_registry(config);
+        let config = effective.as_ref();
         let plugins = extensions::Registry::load(&self.root, config);
-        let java = self.java_registry(config);
         let plugin_scope = format!("{}{}", plugins.scope(), java.scope());
         let fingerprint = |source: &Source| {
             if java_provider_id(&source.api).is_some() {
@@ -1005,7 +1055,14 @@ impl Resolver {
             }
             if disk_enabled {
                 match crate::cache_file::write_json(&path, &stored) {
-                    Ok(()) => self.clean_profiles(),
+                    Ok(()) => {
+                        self.clean_profiles();
+                        if config.horizon_write_java_local_profile_cache && render.is_some()
+                            && let Err(error) = java_cache::write_local(&self.root, config, name, id, &stored)
+                        {
+                            log::warn!("Horizon CSL Java ProfileCache 写入失败：{error}");
+                        }
+                    }
                     Err(error) => log::warn!("Horizon CSL Profile 缓存写入失败：{error}"),
                 }
             }

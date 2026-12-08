@@ -287,10 +287,41 @@ fn compat10_gson_scalars_default_null_and_strict_security_values() {
         r#"{"cacheExpiry":"30.5"}"#,
         r#"{"threadPoolSize":true}"#,
         r#"{"loadlist":[{"type":"Legacy","skin":true}]}"#,
+        r#"{"loadlist":[{"type":"Legacy","userAgent":[]}]}"#,
+        r#"{"loadlist":[{"type":"Legacy","userAgent":{}}]}"#,
         r#"{"horizonSecurity":{"trustedHosts":[{"host":"example.org","allowPrivate":"true"}]}}"#,
     ] {
         assert!(Config::parse(invalid).is_err(), "{invalid}");
     }
+}
+
+#[test]
+fn java_user_agent_scalar_is_accepted_in_config_and_extra_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("CustomSkinLoader.json");
+    let bytes = br#"{"loadlist":[
+        {"name":"Configured","type":"Legacy","skin":"skins/{USERNAME}.png","userAgent":151}
+    ]}"#;
+    std::fs::write(&path, bytes).unwrap();
+    let mut store = ConfigStore::open(dir.path()).unwrap();
+    let configured = &store.current().loadlist[0];
+    assert_eq!(configured.name, "Configured");
+    assert_eq!(configured.text("userAgent"), Some("151"));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+    let extra = dir.path().join("ExtraList/agent.json");
+    std::fs::write(
+        extra,
+        br#"{"name":"Imported","type":"Legacy","skin":"other/{USERNAME}.png","userAgent":false}"#,
+    )
+    .unwrap();
+    assert!(store.import_directory().unwrap().is_empty());
+    let reopened = ConfigStore::open(dir.path()).unwrap();
+    let list = &reopened.current().loadlist;
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].name, "Imported");
+    assert_eq!(list[0].text("userAgent"), Some("false"));
+    assert_eq!(list[1].text("userAgent"), Some("151"));
 }
 
 #[test]

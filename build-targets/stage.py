@@ -15,8 +15,6 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WINDOWS_SOURCE = Path(r"C:\Users\admin\Documents\Codex\2026-12-04\horizon-csl-rust-minecraft-horizon-mod")
-WINDOWS_WORK_ROOT = Path(r"F:\Codex\Horizon-CSL\work")
 TARGETS = ("horizon", "nclr-native", "nclr-wasm")
 CORE_DIRS = ("config", "profile", "texture")
 CORE_FILES = ("cache_file.rs", "error.rs", "network.rs", "profile.rs", "provider.rs", "security.rs")
@@ -507,10 +505,11 @@ def workspace_name(version):
 
 
 def validate_windows_layout(source, workspace):
-    version = workspace_version(config(WINDOWS_SOURCE / "horizon-mod.toml")["version"])
-    expected = WINDOWS_WORK_ROOT / workspace_name(version) / "targets"
-    if Path(source).resolve(strict=True) != WINDOWS_SOURCE or Path(workspace).resolve() != expected:
-        raise ValueError(f"preflight requires {WINDOWS_SOURCE} and {expected}")
+    # Published source archives may be extracted on any Windows drive.
+    source = Path(source).resolve(strict=True)
+    workspace = Path(workspace).resolve()
+    if workspace.is_relative_to(source) or source.is_relative_to(workspace):
+        raise ValueError("source and workspace must not overlap")
 
 
 def main():

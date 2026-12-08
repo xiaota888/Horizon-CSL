@@ -1,4 +1,4 @@
-# Horizon CSL 0.3.0 开发版 构建说明
+# Horizon CSL 0.3.0-alpha.1 构建说明
 
 ## 前置条件
 

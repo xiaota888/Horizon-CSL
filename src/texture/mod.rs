@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{Error, Result};
-use image::{ImageReader, RgbaImage};
+use image::{GenericImage, ImageReader, RgbaImage};
 use std::io::Cursor;
 
 pub mod cape_animation;
@@ -27,9 +27,12 @@ pub fn skin(image: RgbaImage, transparent: bool) -> Result<RgbaImage> {
         return Err(Error::Invalid("皮肤必须是 64×64 或 64×32 的整数倍".into()));
     }
     let ratio = w / 64;
-    let mut out = RgbaImage::new(w, w);
-    image::imageops::overlay(&mut out, &image, 0, 0);
-    if h * 2 == w {
+    let mut out = if h == w {
+        image
+    } else {
+        // Legacy UV mirroring starts from an exact copy, before applying transparency rules.
+        let mut out = RgbaImage::new(w, w);
+        out.copy_from(&image, 0, 0)?;
         for (sx, sy, ox, oy, rw, rh) in [
             (4, 16, 16, 32, 4, 4),
             (8, 16, 16, 32, 4, 4),
@@ -59,7 +62,8 @@ pub fn skin(image: RgbaImage, transparent: bool) -> Result<RgbaImage> {
                 }
             }
         }
-    }
+        out
+    };
     for rect in [
         (0, 0, 32, 16),
         (16, 16, 40, 32),
@@ -140,10 +144,10 @@ pub(crate) fn java_static_cape_layout(size: (u32, u32)) -> bool {
 /// Horizon 原生 64×64 槽位及原生 3D 皮肤外层使用的回退像素。
 pub fn atlas_image(image: &RgbaImage, is_cape: bool) -> Vec<u8> {
     let h = if is_cape { 32 } else { 64 };
-    let resized = image::imageops::resize(image, 64, h, image::imageops::FilterType::Nearest);
-    let mut out = RgbaImage::new(64, 64);
-    image::imageops::overlay(&mut out, &resized, 0, 0);
-    out.into_raw()
+    let mut pixels =
+        image::imageops::resize(image, 64, h, image::imageops::FilterType::Nearest).into_raw();
+    pixels.resize(64 * 64 * 4, 0);
+    pixels
 }
 pub fn cape_has_elytra(image: &RgbaImage) -> bool {
     cape_has_elytra_pixels(image.as_raw(), image.width(), image.height())

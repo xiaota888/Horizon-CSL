@@ -18,6 +18,7 @@
 | cacheExpiry | 30 | Profile 秒数，0–604800；运行层最低 1 秒调度刷新 |
 | forceUpdateSkull | false | 关闭时复用本会话的可用结果，开启时按到期和失败冷却重新排队。两种模式都保留验证、请求合并和失败回退 |
 | enableLocalProfileCache | false | 启用可信本地资料回退，支持有来源验证的 Java ProfileCache 导入，保留 Java 原件 |
+| horizonWriteJavaLocalProfileCache | false | 与 enableLocalProfileCache 同时启用时，将渲染流程已验证的本地 Legacy 槽首次写入 Java ProfileCache。forceDisableCache 优先。已有记录继续由原写入方管理。 |
 | enableCacheAutoClean | false | 启动时清理 Horizon CSL 自有 HTTP 缓存，条件是 `enableLocalProfileCache=false`。磁盘安全上限独立生效 |
 | forceDisableCache | false | 跳过 HTTP、Profile、UUID 查询缓存；图片内容去重仍保留 |
 
@@ -52,3 +53,10 @@ ExtraList 中 `.json` / `.txt` 内容都为单个来源 JSON 对象。按文件�
 关闭实例后，可备份和清理 `caches/horizon-csl/` 中由 Horizon CSL 写入的 HTTP 缓存。自有磁盘 Profile 文件使用 `ProfileCache/horizon-*.json`，同目录的 Java 文件应保留。清理后能否回源取决于当前 Provider 可用性和信任策略。
 
 [反馈与联系](../README.md#反馈与联系)
+
+## 游戏内外观设置
+
+
+在游戏中打开 **选项 → 模组 → Horizon CSL → Config**。可为 **披风** 和 **皮肤透明度** 选择 **使用 JSON 配置 / 开启 / 关闭**。游戏记住所选覆盖值，运行中的客户端会应用变更，原始 JSON 仍保留。来源顺序、缓存与权限仍按配置文件管理。
+
+选项由 Horizon 的 Mod 设置存储保存。配置中的 enableCape 与 enableTransparentSkin 在选择“使用 JSON 配置”时生效。

@@ -9,6 +9,25 @@ const MAX_PIXELS: usize = 512 * 1024;
 const TOTAL_BYTES: usize = 24 * 1024 * 1024;
 static LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(test)]
+thread_local! {
+    static TEST_BUDGET: std::cell::Cell<usize> = const { std::cell::Cell::new(TOTAL_BYTES) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_animation_budget<T>(limit: usize, action: impl FnOnce() -> T) -> T {
+    struct Restore<'a>(&'a std::cell::Cell<usize>, usize);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+    TEST_BUDGET.with(|budget| {
+        let _restore = Restore(budget, budget.replace(limit));
+        action()
+    })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn live_source_bytes() -> usize {
     LIVE_BYTES.load(Ordering::Relaxed)
@@ -54,22 +73,43 @@ pub struct Animation {
     interpolate: bool,
 }
 
-pub fn sheet_dimensions(width: u32, height: u32) -> bool {
-    matches!(width, 64 | 128 | 256) && height > width / 2 && height % (width / 2) == 0
+/// A supported sheet is a single strip of 2:1 cape frames.
+pub(crate) fn strip_frame_size(width: u32, height: u32) -> Option<(u32, u32)> {
+    let dimensions = if matches!(width, 64 | 128 | 256)
+        && height > width / 2 && height.is_multiple_of(width / 2)
+    {
+        (width, width / 2)
+    } else if matches!(height, 32 | 64 | 128)
+        && width > 2 * height && width.is_multiple_of(2 * height)
+    {
+        (2 * height, height)
+    } else {
+        return None;
+    };
+    let count = (width / dimensions.0) * (height / dimensions.1);
+    (count <= MAX_FRAMES as u32
+        && u64::from(width) * u64::from(height) <= MAX_PIXELS as u64)
+        .then_some(dimensions)
+}
+
+fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let header = bytes.get(..24)?;
+    if !header.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR") {
+        return None;
+    }
+    let read = |i| u32::from_be_bytes([header[i], header[i + 1], header[i + 2], header[i + 3]]);
+    Some((read(16), read(20)))
 }
 
 pub fn png_may_be_sheet(bytes: &[u8]) -> bool {
-    let Some(header) = bytes.get(..24) else {
-        return false;
-    };
-    if !header.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR") {
-        return false;
-    }
-    let read = |i| u32::from_be_bytes([header[i], header[i + 1], header[i + 2], header[i + 3]]);
-    let (width, height) = (read(16), read(20));
-    sheet_dimensions(width, height)
-        && height / (width / 2) <= MAX_FRAMES as u32
-        && u64::from(width) * u64::from(height) <= MAX_PIXELS as u64
+    png_dimensions(bytes).is_some_and(|(width, height)| strip_frame_size(width, height).is_some())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn png_is_vertical_strip(bytes: &[u8]) -> bool {
+    png_dimensions(bytes).is_some_and(|(width, height)| {
+        strip_frame_size(width, height).is_some_and(|(frame_width, _)| width == frame_width)
+    })
 }
 
 impl Animation {
@@ -86,15 +126,21 @@ impl Animation {
     }
 
     pub fn from_sheet(image: RgbaImage, metadata: &[u8]) -> Option<Self> {
-        let (width, sheet_height) = image.dimensions();
-        if !sheet_dimensions(width, sheet_height) || metadata.len() > MAX_METADATA {
+        Self::from_sheet_with_budget_fallback(image, metadata, &mut None)
+    }
+
+    pub(crate) fn from_sheet_with_budget_fallback(
+        image: RgbaImage,
+        metadata: &[u8],
+        budget_fallback: &mut Option<(u32, u32)>,
+    ) -> Option<Self> {
+        let (sheet_width, sheet_height) = image.dimensions();
+        if metadata.len() > MAX_METADATA {
             return None;
         }
-        let height = width / 2;
-        let frame_count = (sheet_height / height) as usize;
-        if frame_count > MAX_FRAMES || width as usize * sheet_height as usize > MAX_PIXELS {
-            return None;
-        }
+        let (width, height) = strip_frame_size(sheet_width, sheet_height)?;
+        let horizontal = sheet_width != width;
+        let frame_count = ((sheet_width / width) * (sheet_height / height)) as usize;
         let Clip {
             width: frame_width,
             height: frame_height,
@@ -102,10 +148,15 @@ impl Animation {
             frames,
             interpolate,
         } = serde_json::from_slice::<Metadata>(metadata).ok()?.animation;
-        if frame_width.is_some_and(|w| w != width) || frame_height.is_some_and(|h| h != height) {
+        if frame_width.is_some_and(|w| w != width) || frame_height.is_some_and(|h| h != height)
+            || (horizontal && (frame_width.is_none() || frame_height.is_none()))
+        {
             return None;
         }
         let default_time = frametime.unwrap_or(1);
+        if !(1..=1200).contains(&default_time) {
+            return None;
+        }
         let frames = frames.unwrap_or_else(|| (0..frame_count).map(Frame::Index).collect());
         if frames.is_empty() || frames.len() > MAX_FRAMES {
             return None;
@@ -121,13 +172,34 @@ impl Animation {
             })
             .collect::<Option<_>>()?;
         let total_ticks = frames.iter().map(|(_, time)| u32::from(*time)).sum();
-        let pixels = image.into_raw();
-        LIVE_BYTES
+        let mut pixels = image.into_raw();
+        #[cfg(test)]
+        let limit = TEST_BUDGET.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let limit = TOTAL_BYTES;
+        if LIVE_BYTES
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                 let next = used.checked_add(pixels.len())?;
-                (next <= TOTAL_BYTES).then_some(next)
+                (next <= limit).then_some(next)
             })
-            .ok()?;
+            .is_err()
+        {
+            *budget_fallback = Some((width, height));
+            return None;
+        }
+        if horizontal {
+            // Normalize once so sampling and wing probes keep using contiguous frame slices.
+            let stride = width as usize * 4;
+            let row_stride = sheet_width as usize * 4;
+            let mut ordered = Vec::with_capacity(pixels.len());
+            for frame in 0..frame_count {
+                let offset = frame * stride;
+                for row in pixels.chunks_exact(row_stride) {
+                    ordered.extend_from_slice(&row[offset..offset + stride]);
+                }
+            }
+            pixels = ordered;
+        }
         let fractional_alpha = pixels.chunks_exact(4).any(|p| (1..255).contains(&p[3]));
         Some(Self {
             width,
@@ -215,6 +287,29 @@ mod tests {
     }
 
     #[test]
+    fn samples_horizontal_strip_in_metadata_order_and_retains_alpha() {
+        let sheet = RgbaImage::from_fn(192, 32, |x, y| {
+            Rgba([(x / 64 * 90) as u8, y as u8, (x % 64) as u8, 255 - (x / 64) as u8])
+        });
+        let metadata = br#"{"animation":{"width":64,"height":32,"frametime":2,"frames":[2,0,1],"interpolate":true}}"#;
+        let clip = Animation::from_sheet(sheet.clone(), metadata).unwrap();
+        let pixel = |ticks| clip.pixels(clip.sample(ticks))[260..264].to_vec();
+        assert_eq!(pixel(0), [180, 1, 1, 253]);
+        assert_eq!(pixel(1), [90, 1, 1, 253]);
+        assert_eq!(pixel(2), [0, 1, 1, 255]);
+        assert_eq!(pixel(6), pixel(0));
+        for invalid in [
+            br#"{"animation":{}}"#.as_slice(),
+            br#"{"animation":{"width":64}}"#,
+            br#"{"animation":{"width":128,"height":32}}"#,
+            br#"{"animation":{"width":64,"height":32,"frames":[3]}}"#,
+        ] {
+            assert!(Animation::from_sheet(sheet.clone(), invalid).is_none());
+        }
+        assert!(Animation::from_sheet(RgbaImage::new(64 * 33, 32), metadata).is_none());
+    }
+
+    #[test]
     fn parses_frame_order_duration_interpolation_and_looping() {
         let clip = Animation::from_sheet(
             sheet(),
@@ -256,5 +351,17 @@ mod tests {
                 "{invalid}"
             );
         }
+    }
+
+    #[test]
+    fn rejects_invalid_default_frame_time_even_when_all_frames_override_it() {
+        let metadata = [
+            br#"{"animation":{"frametime":0,"frames":[{"index":0,"time":1}]}}"#.as_slice(),
+            br#"{"animation":{"frametime":1201,"frames":[{"index":0,"time":1}]}}"#,
+        ];
+        assert_eq!(
+            metadata.map(|bytes| Animation::from_sheet(sheet(), bytes).is_none()),
+            [true, true]
+        );
     }
 }

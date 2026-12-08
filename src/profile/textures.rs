@@ -57,7 +57,7 @@ impl Origin {
 }
 
 pub(super) type Pixels = (Texture, bool);
-type Prepared = (Pixels, Option<AnimationAccess>, bool, bool, Option<[u8; 32]>);
+type Prepared = (Pixels, Option<AnimationAccess>, bool, bool, bool, Option<[u8; 32]>);
 
 #[derive(Clone)]
 pub(crate) struct TextureAccess {
@@ -256,8 +256,10 @@ impl Textures {
             };
             // For a Cape, refusal to fetch a sidecar does not prove the PNG is a sheet.
             // Ready can still downgrade a previously proven animation for this exact image.
+            let static_frame = denied && slot == 2
+                && texture::cape_animation::png_is_vertical_strip(bytes);
             let pixels = self.prepare_variant(bytes, slot, transparent,
-                metadata.as_ref().map(|(bytes, _)| &**bytes), denied && slot == 2, cancel)?;
+                metadata.as_ref().map(|(bytes, _)| &**bytes), static_frame, cancel)?;
             let mut sidecar = None;
             if pixels.0.animation.is_some()
                 && let Some((_, Some(proof))) = metadata
@@ -266,18 +268,18 @@ impl Textures {
                 let static_texture = self.prepare_variant(bytes, slot, transparent, None, true, cancel)?.0;
                 sidecar = Some(AnimationAccess { proof, static_texture });
             }
-            Ok((pixels, sidecar, unavailable, denied, sheet.then(|| Sha256::digest(bytes).into())))
+            Ok((pixels, sidecar, unavailable, denied, static_frame, sheet.then(|| Sha256::digest(bytes).into())))
         };
         if purpose == Purpose::Provider
             && !origin.remote
             && !is_http(url)
         {
-            let (pixels, sidecar, sidecar_unavailable, sidecar_denied, sheet) =
+            let (pixels, sidecar, sidecar_unavailable, sidecar_denied, static_frame, sheet) =
                 prepare(&resolver.bytes_for(url, config, origin.agent.as_deref(), purpose)?)?;
             return Ok((pixels, TextureAccess {
                 url: identity, purpose, source: origin.source, profile_proofs,
                 image: None, sidecar, sidecar_unavailable, sidecar_denied,
-                static_frame: sidecar_denied && slot == 2, sheet,
+                static_frame, sheet,
             }));
         }
         // GET 纹理无认证头、请求体或玩家参数。规范化 URL 包含完整查询串。
@@ -291,7 +293,7 @@ impl Textures {
             disable_cache: config.force_disable_cache,
             offline,
         };
-        let ((pixels, sidecar, sidecar_unavailable, sidecar_denied, sheet), image) = self.requests.run(request.clone(), cancel, || {
+        let ((pixels, sidecar, sidecar_unavailable, sidecar_denied, static_frame, sheet), image) = self.requests.run(request.clone(), cancel, || {
             http.with_policy(policy.clone(), purpose).fetch_texture(
                 &request.url,
                 origin.agent.as_deref(),
@@ -303,7 +305,7 @@ impl Textures {
         Ok((pixels, TextureAccess {
             url: identity, purpose, source: origin.source, profile_proofs,
             image: Some(image), sidecar, sidecar_unavailable, sidecar_denied,
-            static_frame: sidecar_denied && slot == 2, sheet,
+            static_frame, sheet,
         }))
     }
 
@@ -359,7 +361,12 @@ impl Textures {
             }
             let _permit = self.pixel_budget.acquire(bytes, cancel)?;
             diagnostics::cache(false);
-            let pixels = prepare(bytes, is_cape, transparent, metadata, cape_slot, static_frame, &content)?;
+            let (pixels, retry_residency) =
+                prepare(bytes, is_cape, transparent, metadata, cape_slot, static_frame, &content)?;
+            if retry_residency {
+                // 临时回退不进入解码缓存，后续正常刷新可以重试驻留预算。
+                return Ok(pixels);
+            }
             let mut cache = self.cached.lock().unwrap_or_else(|e| e.into_inner());
             let size = |texture: &Texture| {
                 texture.rgba.len() + texture.hd.as_ref().map_or(0, |hd| hd.rgba.len())
@@ -447,24 +454,29 @@ fn prepare(
     cape_slot: bool,
     static_frame: bool,
     key: &str,
-) -> Result<Pixels> {
+) -> Result<(Pixels, bool)> {
     let mut image = texture::decode(bytes)?;
+    let mut budget_fallback = None;
     let animation = if is_cape && texture::cape_animation::png_may_be_sheet(bytes) {
-        cape_metadata.and_then(|meta| texture::cape_animation::Animation::from_sheet(image.clone(), meta))
-            .map(Arc::new)
+        cape_metadata.and_then(|meta| {
+            texture::cape_animation::Animation::from_sheet_with_budget_fallback(
+                image.clone(), meta, &mut budget_fallback,
+            )
+        }).map(Arc::new)
     } else {
         None
     };
     if let Some(clip) = &animation {
         image = image::RgbaImage::from_raw(clip.width, clip.height, clip.pixels(clip.sample(0)))
             .ok_or_else(|| Error::Invalid("披风动画帧尺寸无效".into()))?;
+    } else if let Some((width, height)) = budget_fallback {
+        // 预算耗尽时显示 PNG 的第一物理帧，避免依赖侧车的帧顺序或时长。
+        image = image::imageops::crop_imm(&image, 0, 0, width, height).to_image();
     } else if static_frame {
-        if !texture::cape_animation::sheet_dimensions(image.width(), image.height()) {
-            return Err(Error::Invalid("无法从动画 PNG 提取安全的静态帧".into()));
-        }
+        let (width, height) = texture::cape_animation::strip_frame_size(image.width(), image.height())
+            .ok_or_else(|| Error::Invalid("无法从动画 PNG 提取安全的静态帧".into()))?;
         // Never use frame indices or timing from the retired metadata.
-        let width = image.width();
-        image = image::imageops::crop_imm(&image, 0, 0, width, width / 2).to_image();
+        image = image::imageops::crop_imm(&image, 0, 0, width, height).to_image();
     }
     let processed = if cape_slot && texture::java_static_cape_layout(image.dimensions()) {
         image
@@ -478,6 +490,7 @@ fn prepare(
         .map_or_else(|| texture::cape_has_elytra(&processed), |clip| clip.contains_elytra());
     let rgba = texture::atlas_image(&processed, is_cape);
     let dimensions = processed.dimensions();
+    let wants_hd = HdImage::keeps_hd(dimensions, is_cape);
     let hd = match &animation {
         Some(clip) => Some(crate::horizon::hd_atlas::HdImage::for_animation(
             processed, clip,
@@ -485,8 +498,9 @@ fn prepare(
         None => crate::horizon::hd_atlas::HdImage::from_processed(processed, is_cape),
     }
     .map(Arc::new);
-    if hd.is_none() && dimensions != (64, if is_cape { 32 } else { 64 }) {
-        log::warn!(
+    let retry_hd = wants_hd && hd.is_none();
+    if retry_hd {
+        log::debug!(
             "Horizon CSL 当前高清驻留预算或尺寸不可用，使用兼容纹理（原尺寸 {}×{}）",
             dimensions.0,
             dimensions.1
@@ -495,6 +509,7 @@ fn prepare(
     let hash = match (&hd, &animation) {
         (_, Some(_)) => format!("animated-{:x}", Sha256::digest(key.as_bytes())),
         (Some(img), None) => format!("hd{}-{:x}", img.width, Sha256::digest(&img.rgba)),
+        (None, None) if retry_hd => format!("compat-{:x}", Sha256::digest(key.as_bytes())),
         (None, None) => format!("{:x}", Sha256::digest(&rgba)),
     };
     // A complete static Cape can now have the same pixels as the independent Elytra.
@@ -516,7 +531,7 @@ fn prepare(
         },
         slim,
     );
-    Ok(result)
+    Ok((result, retry_hd || budget_fallback.is_some()))
 }
 
 fn cape_metadata_path(location: &str) -> Option<String> {

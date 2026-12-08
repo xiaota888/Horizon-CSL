@@ -12,10 +12,10 @@
 | `cargo horizon-mod build` | 成功，最终 HMOD 的规范化源码摘要与 `native-mods.json` 一致 |
 | Windows staging 单元测试 | 14 通过，0 失败，0 跳过。官方目标与两个 NCLR 目标分别同步核验 |
 
-实际 Native Build 命令如下。构建时 `HORIZON_LAUNCHER_HOME` 为目标私有启动器目录，`HORIZON_HOME` 为 `F:\Codex\Horizon-CSL\work\v026\game`。
+实际 Native Build 命令如下。构建时 `HORIZON_LAUNCHER_HOME` 为目标私有启动器目录，`HORIZON_HOME` 为 `<local-test-path>`。
 
 ```powershell
-& 'F:\Codex\Horizon-CSL\work\launcher\horizon-launcher.exe' native-build 'F:\Codex\Horizon-CSL\work\v026\targets\horizon\project' --instance CSL026 --version nightly-2026-11-22-f1bb66f --trust-native-code
+& '<local-test-path>' native-build '<local-test-path>' --instance CSL026 --version nightly-2026-11-22-f1bb66f --trust-native-code
 ```
 
 官方打包器拒绝将项目内 `.cargo/config.toml` 放入 Native 包，目标 Cargo 配置已移到项目目录的上一级。WSL SDK 检查和打包使用 Linux 原生文件权限的临时副本，避免 Windows 挂载把清单视为可执行文件。源码权威目录仍在 C 盘。

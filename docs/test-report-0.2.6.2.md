@@ -19,7 +19,7 @@
 Windows 构建从目标专属 staging 执行，隔离的 `HORIZON_LAUNCHER_HOME` 指向 `work/v0262/targets/horizon/launcher`，`HORIZON_HOME` 指向 `work/v0262/game`。
 
 ```powershell
-& 'F:\Codex\Horizon-CSL\work\launcher\horizon-launcher.exe' native-build . --instance CSL0262 --version nightly-2026-11-22-f1bb66f --trust-native-code
+& '<local-test-path>' native-build . --instance CSL0262 --version nightly-2026-11-22-f1bb66f --trust-native-code
 ```
 
 Native manifest 中的 CSL 源码摘要是 `709545d801e48cf11a2572255da55699fa327c70e18e680d41b00e25919c7fc8`。CSL DLL SHA-256 为 `e39e97506254fc102122283e1c25d7cf123f85ebb65a3dc3cc10becd2b65c2da`。初次 Windows 编译的 JSON 宏数组索引错误已修复并重跑。最终日志为 `native-windows-final.log`。

@@ -8,6 +8,8 @@ pub mod config;
 pub mod error;
 pub mod horizon;
 #[cfg(not(target_arch = "wasm32"))]
+mod mod_settings;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod network;
 pub mod profile;
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,6 +20,22 @@ pub mod texture;
 extern crate self as horizon_csl;
 #[cfg(test)]
 mod test_suite;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn native_menu_profile_overrides_preserve_json_defaults() {
+    let mut config = config::Config {
+        enable_cape: false,
+        enable_transparent_skin: true,
+        ..Default::default()
+    };
+    mod_settings::Appearance::from_choices(None, Some(99)).apply(&mut config);
+    assert!(!config.enable_cape);
+    assert!(config.enable_transparent_skin);
+    mod_settings::Appearance::from_choices(Some(1), Some(2)).apply(&mut config);
+    assert!(config.enable_cape);
+    assert!(!config.enable_transparent_skin);
+}
+
 use mod_api::{self, ClientHost, ClientSetupEvent, ClientStoppingEvent, Hooks};
 
 #[derive(Default)]
@@ -25,6 +43,16 @@ struct Mod;
 
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn register(&self, registrar: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        mod_settings::register(registrar);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut mod_api::ClientTickPostEvent) {
+        mod_settings::capture(host);
+    }
+
     fn register_runtime_sprites(
         &self,
         _: &mod_api::RegistrationContext,

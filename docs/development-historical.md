@@ -21,4 +21,4 @@ HTTPS 在 Windows 使用 Schannel，在 Linux 使用系统 OpenSSL，在 macOS �
 
 运行记录和原始服务器属性各最多 512 条。每条 textures 属性最多 64 KiB，每工作线程处理图片缓存 64 条。HTTP 缓存容量为 256 MiB/4096 文件，磁盘 Profile 缓存为 32 MiB/512 文件。网络请求超时为 10 秒，最多两次尝试。取消在任务和读取边界检查，进行中的 TLS 调用可能持续到超时。游戏线程无需等待工作线程退出。
 
-开发证据包括源码、依赖锁、官方检查、单元测试、Native 构建日志、游戏截图与差异清单。C 盘根为唯一正式源码，F 盘本轮专用目录为 `F:\Codex\Horizon-CSL\work\v0262`，从 `build-targets/stage.py` 向三套目标单向同步。
+开发证据包括源码、依赖锁、官方检查、单元测试、Native 构建日志、游戏截图与差异清单。C 盘根为唯一正式源码，F 盘本轮专用目录为 `<local-test-path>`，从 `build-targets/stage.py` 向三套目标单向同步。

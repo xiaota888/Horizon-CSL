@@ -37,6 +37,17 @@ pub(super) fn export_local(
     id: u128,
     profile: &Profile,
 ) -> Result<Vec<u8>> {
+    export_local_from_origins(root, config, name, id, profile, None)
+}
+
+fn export_local_from_origins(
+    root: &Path,
+    config: &Config,
+    name: &str,
+    id: u128,
+    profile: &Profile,
+    origins: Option<&[Origin; 3]>,
+) -> Result<Vec<u8>> {
     if id == 0 || name.is_empty() || name.len() > 16
         || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
     {
@@ -44,11 +55,11 @@ pub(super) fn export_local(
     }
     let canonical_root = root.canonicalize()?;
     let mut output = serde_json::Map::new();
-    for (kind, field, path) in [
+    for (index, (kind, field, path)) in [
         ("skin", "skinUrl", &profile.skin),
         ("cape", "capeUrl", &profile.cape),
         ("elytra", "elytraUrl", &profile.elytra),
-    ] {
+    ].into_iter().enumerate() {
         let Some(path) = path.as_deref().filter(|_| kind != "cape" || config.enable_cape) else {
             continue;
         };
@@ -61,7 +72,17 @@ pub(super) fn export_local(
                 })
                 && matches_local_template(path, source, kind, name, id)
         });
-        if sources.next().is_none() || sources.next().is_some() {
+        let Some(source) = sources.next() else { continue };
+        if sources.next().is_some() {
+            continue;
+        }
+        // 自动写回要求当前模板仍属于实际产出此槽位的来源。
+        if origins.is_some_and(|origins| {
+            let origin = &origins[index];
+            origin.server || origin.remote || !origin.legacy
+                || origin.source != Some(source.fingerprint())
+                || !origin.profile_proofs.as_ref().is_some_and(Vec::is_empty)
+        }) {
             continue;
         }
         if root.join(path).canonicalize().is_ok_and(|file| {
@@ -82,6 +103,46 @@ pub(super) fn export_local(
         output.insert("model".into(), serde_json::Value::String(model.into()));
     }
     Ok(serde_json::to_vec(&output)?)
+}
+
+fn credential(name: &str, id: u128) -> String {
+    format!("GameProfile[id={}, name={name}, properties={{}}].json", uuid::Uuid::from_u128(id))
+}
+
+pub(super) fn write_local(
+    root: &Path,
+    config: &Config,
+    name: &str,
+    id: u128,
+    snapshot: &DiskProfile,
+) -> Result<()> {
+    let Some(origins) = &snapshot.origins else { return Ok(()) };
+    if snapshot.profile.empty() {
+        return Ok(());
+    }
+    let bytes = match export_local_from_origins(root, config, name, id, &snapshot.profile, Some(origins)) {
+        Ok(bytes) => bytes,
+        Err(Error::Invalid(_)) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let root = root.canonicalize()?;
+    let directory = root.join("ProfileCache");
+    if directory.canonicalize()? != directory {
+        return Err(Error::Security("Java ProfileCache 必须位于本地实例目录".into()));
+    }
+    let name = credential(name, id);
+    if directory.join(&name).symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    let path = directory.join(name.to_ascii_lowercase());
+    if path.symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    match crate::cache_file::write_new(&path, &bytes) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub(super) fn load(
@@ -106,39 +167,24 @@ pub(super) fn load(
         Err(Error::NotFound) => None,
         Err(error) => return Err(error),
     };
-    let bytes = if let Some(binding) = &binding {
+    let old = if let Some(binding) = &binding {
         if !binding.player.eq_ignore_ascii_case(name)
             || binding.record.to_ascii_lowercase().starts_with("horizon-")
             || !binding.record.ends_with(".json")
             || binding.record.contains(['/', '\\', ':', '\0'])
+            || !matches_mapped_identity(&binding.record, name, id)
         {
             return Err(Error::Invalid(
                 "Java ProfileCache 映射的玩家或文件名无效".into(),
             ));
         }
-        local(root, &format!("ProfileCache/{}", binding.record), 64 * 1024)?
+        read_profile(root, &binding.record)?
     } else {
-        let file = format!(
-            "ProfileCache/GameProfile[id={}, name={name}, properties={{}}].json",
-            uuid::Uuid::from_u128(id)
-        );
-        // saveLocalProfile uses the credential as-is; loadLocalProfile lowercases it.
-        let lower = file["ProfileCache/".len()..].to_ascii_lowercase();
-        match local(root, &file, 64 * 1024) {
-            Ok(bytes) => bytes,
-            Err(Error::NotFound) => match local(root, &format!("ProfileCache/{lower}"), 64 * 1024) {
-                Ok(bytes) => bytes,
-                Err(Error::NotFound) => match older_credential(root, name, id)? {
-                    Some(record) => local(root, &format!("ProfileCache/{record}"), 64 * 1024)?,
-                    None => return Ok(None),
-                },
-                Err(error) => return Err(error),
-            },
-            Err(error) => return Err(error),
-        }
+        find_profile(root, name, id)?
     };
-    let json = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-    let old: JavaProfile = serde_json::from_slice(json)?;
+    let Some(old) = old else {
+        return Ok(None);
+    };
     let mut profile = Profile {
         model: match old.model.as_str() {
             Some("slim") => Model::Slim,
@@ -201,6 +247,60 @@ pub(super) fn load(
         checked_remote_urls: true,
         origins: Some(origins),
     }))
+}
+
+/// 已知 Java 文件名内的身份必须与导入映射一致。属性文本仍是 Java 的缓存键，不是受信凭证。
+fn matches_mapped_identity(record: &str, name: &str, id: u128) -> bool {
+    let record = record.to_ascii_lowercase();
+    let credential = if let Some(body) = record.strip_prefix("gameprofile[") {
+        body
+    } else if let Some(old) = record.strip_prefix("com.mojang.authlib.gameprofile@") {
+        let Some((hash, body)) = old.split_once('[') else { return false };
+        if hash.is_empty() || hash.len() > 8 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return false;
+        }
+        body
+    } else {
+        // 手工导入的普通文件名仍由现有 UUID 映射和配置源约束。
+        return true;
+    };
+    let Some(body) = credential.strip_suffix("].json") else { return false };
+    let mut parts = body.splitn(3, ',').map(str::trim_start);
+    let embedded_id = parts.next()
+        .and_then(|part| part.strip_prefix("id="))
+        .and_then(|value| uuid::Uuid::parse_str(value).ok());
+    let embedded_name = parts.next().and_then(|part| part.strip_prefix("name="));
+    embedded_id.is_some_and(|value| value.as_u128() == id)
+        && embedded_name.is_some_and(|value| value.eq_ignore_ascii_case(name))
+        && parts.next().is_some_and(|part| part.starts_with("properties={"))
+}
+
+fn read_profile(root: &Path, record: &str) -> Result<Option<JavaProfile>> {
+    let bytes = local(root, &format!("ProfileCache/{record}"), 64 * 1024)?;
+    let json = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    // Gson 将顶层 null 交给 Java 的空档回退逻辑。
+    Ok(serde_json::from_slice(json)?)
+}
+
+fn find_profile(root: &Path, name: &str, id: u128) -> Result<Option<JavaProfile>> {
+    let original = credential(name, id);
+    let lower = original.to_ascii_lowercase();
+    let mut malformed = None;
+    // Java reads the lowercase credential. Older files still require the same UUID and name.
+    for record in [&lower, &original] {
+        match read_profile(root, record) {
+            Ok(Some(profile)) => return Ok(Some(profile)),
+            Ok(None) | Err(Error::NotFound) => {}
+            Err(error @ Error::Json(_)) => malformed = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    if let Some(record) = older_credential(root, name, id)?
+        && let Some(profile) = read_profile(root, &record)?
+    {
+        return Ok(Some(profile));
+    }
+    malformed.map_or(Ok(None), Err)
 }
 
 /// Authlib 1.5.25 and 6.0.54 use Commons Lang's identity hash prefix.

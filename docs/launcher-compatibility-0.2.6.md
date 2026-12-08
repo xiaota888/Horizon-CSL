@@ -9,4 +9,4 @@
 | NCLR WASM | NCLR `b6a0203699ba72f8a30815b5a66061b86200af51`、Horizon 上游 `69ab572dbd1bf2f2924a424f791014e09d9d0b50`、`mod_abi=1`、Rust 1.99.1 MSVC；`check-sdk.ps1` 通过 | SDK 和工具链置于 v026 的独立目标，`link.exe` 及可用 SDK 构建工具仍缺。未执行 CSL WASM 构建及加载 | iOS 入口实际调用 `horizon_mod_wasm::load_installed`。仍需受控 HTTPS、远端签名快照及修改内置玩家、头像和披风纹理的 Host 能力 |
 | 其他 Horizon 启动器 | 暂无足够资料确认可独立复验的 SDK、API 和 ABI | 待验证 | 待验证 |
 
-0.2.6 目标根为 `F:\Codex\Horizon-CSL\work\v026\targets`。每个目标的 SDK、Cargo 配置、工具链和产物目录独立。为符合官方打包规则，生成的 `.cargo/config.toml` 移到目标根，在项目目录的上一级。0.2.5 工作区继续使用原有布局和产物。 [0.2.5 兼容性记录](launcher-compatibility-0.2.5.md)
+0.2.6 目标根为 `<local-test-path>`。每个目标的 SDK、Cargo 配置、工具链和产物目录独立。为符合官方打包规则，生成的 `.cargo/config.toml` 移到目标根，在项目目录的上一级。0.2.5 工作区继续使用原有布局和产物。 [0.2.5 兼容性记录](launcher-compatibility-0.2.5.md)

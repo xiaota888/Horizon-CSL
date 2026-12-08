@@ -1,7 +1,7 @@
 fn item_head(host: &Host<'_>, profile: &Value) -> ::core::ops::ControlFlow<Option<String>> {
     use ::core::ops::ControlFlow::Break;
     use horizon_client::skins;
-    use horizon_csl::horizon::{self, head::HeadProfile};
+    use horizon_csl::horizon::{self, hd_atlas, head::HeadProfile};
 
     horizon_csl::provider::install_signature_verifier(|der, message, signature| {
         horizon_protocol::rsa::RsaPublicKey::from_der(der).is_ok_and(|key| {
@@ -72,9 +72,15 @@ fn item_head(host: &Host<'_>, profile: &Value) -> ::core::ops::ControlFlow<Optio
     let Some(texture) = texture else {
         return default();
     };
-    horizon_csl::horizon::hd_atlas::stage(&texture);
+    hd_atlas::stage(&texture);
     let mut downloads = host.skins.borrow_mut();
     if host.sprites.contains_key(&texture.location) {
+        if hd_atlas::can_promote_head_alias(&texture, |slot| {
+            host.sprites.contains_key(&hd_atlas::slot_key(slot))
+        }) && !downloads.again(&texture.location) {
+            downloads.remember_image(&texture.location, texture.rgba.as_ref());
+            downloads.again(&texture.location);
+        }
         downloads.drawn(&texture.location);
         horizon::note_item_head(true);
         return Break(Some(texture.location));

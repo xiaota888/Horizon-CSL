@@ -1,12 +1,9 @@
 [package]
 name = "horizon-csl"
-version = "0.3.0"
+version = "0.3.0-alpha.1"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Native Horizon port of CustomSkinLoader (in development)"
-
-[features]
-java-worker-tests = []
 
 [dependencies]
 # The pinned SDK's API crate, fetched into .horizon/sdk/ by any `cargo horizon-mod` command (the

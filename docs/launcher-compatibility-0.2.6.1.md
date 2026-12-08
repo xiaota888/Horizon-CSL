@@ -9,4 +9,4 @@
 | NCLR WASM | NCLR `b6a0203699ba72f8a30815b5a66061b86200af51`、Horizon `69ab572dbd1bf2f2924a424f791014e09d9d0b50`、ABI 1、MSVC Rust 1.99.1、锁定官方 std | 本轮 `check-sdk.ps1` 再次通过。独立链接探针报告 `link.exe` 缺失，尚无 `verify_mod.py` 或 `cargo-horizon-mod check` 的 CSL 成品结果 | 缺受控 HTTPS、完整远程签名 roster 和内置玩家纹理绑定 Host 能力，未验证实际加载 |
 | 其他 Horizon 启动器 | 各自的官方 SDK、ABI 与纹理注册接口待确认 | 待验证 | 待验证 |
 
-Windows/NCLR 构建分别使用 `F:\Codex\Horizon-CSL\work\v0261\targets` 内各自的配置和 SDK。WSL 官方启动器需要 Linux 原生文件系统，由 F 盘 staging 单向生成私有 Linux 工作副本及运行目录。正式源码保存在 C 盘。 [0.2.6 历史记录](launcher-compatibility-0.2.6.md) · [本轮测试报告](test-report-0.2.6.1.md)
+Windows/NCLR 构建分别使用 `<local-test-path>` 内各自的配置和 SDK。WSL 官方启动器需要 Linux 原生文件系统，由 F 盘 staging 单向生成私有 Linux 工作副本及运行目录。正式源码保存在 C 盘。 [0.2.6 历史记录](launcher-compatibility-0.2.6.md) · [本轮测试报告](test-report-0.2.6.1.md)

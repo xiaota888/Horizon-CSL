@@ -36,7 +36,9 @@ public final class WorkerDemo implements ICustomSkinLoaderPlugin, IProfileLoader
     public String getName() { return "Fixture"; }
 
     public void init(SkinSiteProfile site) {
-        if (!"First".equals(site.root)) throw new IllegalStateException("wrong priority");
+        if (getClass().getResource("/fixture/discovery") == null && !"First".equals(site.root)) {
+            throw new IllegalStateException("wrong priority");
+        }
         if (getClass().getResource("/fixture/init-failure") != null) {
             throw new IllegalStateException("fixture initialization failure");
         }
@@ -141,6 +143,9 @@ public final class WorkerDemo implements ICustomSkinLoaderPlugin, IProfileLoader
         try (var stream = getClass().getResourceAsStream("/fixture/textures.txt")) {
             var result = new UserProfile();
             result.skinUrl = new String(stream.readAllBytes(), StandardCharsets.UTF_8) + profile.name() + ".png";
+            if (getClass().getResource("/fixture/discovery") != null) {
+                result.skinUrl = "https://example.invalid/" + site.root + "-" + profile.name() + ".png";
+            }
             if (profile.name().equals("Paint")) {
                 result.skinUrl = "http://127.0.0.1:" + profile.id().getLeastSignificantBits() + "/Paint.png";
             }

@@ -28,10 +28,28 @@ python3 -B build-targets/java-spi/build_worker.py --java-source /path/to/MCCusto
 
 每个归档使用 Java SPI 中优先级数值最小的默认条目，随后执行初始化和 Profile 回调。Rust 使用当前实例的现有策略校验返回的 HTTP/HTTPS 纹理 URL。归档资源可通过 Rust 的 `Resolver::java_provider_resource` 读取，调用方需位于后台线程。
 
-配置轮询识别 `enabled: false`、来源删除以及批准文件或受管归档变更。轮询观察到变更后，Rust 使旧代次失效，并结束对应进程。重新启用会重新注册。每个 Provider 同时处理一个请求，忙时解析器可继续查询后续来源。超时会结束该 JVM，之后的请求可在 2 秒冷却后重新启动。
+配置轮询识别 `enabled: false`、来源删除和审批撤回，观察后会使旧租约失效并结束对应进程。新增、重新启用、版本、依赖及来源选项更新需要重启客户端，日志与诊断会提示。每个 Provider 同时处理一个请求，忙时解析器可继续查询后续来源。超时会结束该 JVM，之后的请求可在 2 秒冷却后按原批准计划重启同一代次。
 
-P0 支持单归档和随 Worker 明确安装的四个运行库。P1 的格式 2 另外支持显式锁定依赖和候选版本预检。 [版本锁与平台边界](java-provider-lock.md)通用依赖解析、完整权限边界和 Launcher 内置分发留待后续验收。P1 的系统能力和热迁移范围见上面的版本锁文档。JDK、工具包和审批文件均需作为本地信任配置管理。
+锁格式 1 支持单归档和随 Worker 明确安装的四个运行库。锁格式 2 另外支持显式锁定依赖。JDK、工具包和审批文件均需作为本地信任配置管理。 [版本锁与平台边界](java-provider-lock.md)
+
+## 自动发现 Plugins 归档
+
+将已审查的 JAR 或 ZIP 放在实例的 `CustomSkinLoader/Plugins/<id>.<format>` 顶层，再在 `JavaProviders/<id>.json` 写入 schema 1 审批。归档文件名使用小写，ID 使用现有 Java Provider 命名规则。新 Worker 工具包支持发现命令，更新工具包时应同时更新其 SHA-256 审批。
+
+```json
+{
+  "schema": 1,
+  "format": "zip",
+  "sha256": "<归档的 64 位小写十六进制 SHA-256>",
+  "discover": true
+}
+```
+
+- 首次生成配置时合并插件的默认条目，按 Java 的数值优先级排序。同优先级的内置条目在前，随后按归档 ID 和插件声明顺序。已有 `ExtraList` 导入的条目保留在原位置。
+- 已有配置以默认名称精确匹配，接受相同的 Java Loader 类型或缺省类型。原顺序、显式字段和 `enabled: false` 保持有效。要在已有配置使用一条新默认来源，在期望位置加入其原版 `name` 和 `type`，然后重启客户端。
+- 每个归档由独立 Worker 加载。自动发现接受一个 SPI 实现及至多 32 条同 Loader 的默认项。重复 ID、冲突 Loader、与内置 Loader 冲突的类型以及无有效审批的归档均无法取得加载位置。已有 `java-provider:<id>` 条目优先保留该 ID，包括禁用条目。
+- 如需对发现 Worker 启用受限模式，在审批中加入 `"javaIsolation": "restricted"`。发现阶段执行插件提供的 SPI 和默认条目回调。仅批准可信归档。来源禁用、删除或审批撤回后会撤销对应绑定，新增或恢复在重启后生效。
 
 ## 开发验证
 
-使用构建脚本的 `--fixtures` 选项生成测试输入。将 `HORIZON_CSL_JAVA_TEST_FIXTURES` 指到输出目录，再运行 `cargo test --locked --workspace --features java-worker-tests`。该套件执行实际 JAR 和 ZIP 扩展并覆盖撤权后的纹理提交。测试夹具含故障注入行为，面向独立测试实例。
+使用构建脚本的 `--fixtures` 选项生成测试输入。将 `HORIZON_CSL_JAVA_TEST_FIXTURES` 指到输出目录，再运行 `cargo test --locked --lib horizon::runtime::java_ -- --ignored --test-threads=1`。普通测试会列出这些需要 JVM 夹具的用例并标记为忽略。该套件执行实际 JAR 和 ZIP 扩展并覆盖撤权后的纹理提交。测试夹具含故障注入行为，面向独立测试实例。

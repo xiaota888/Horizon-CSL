@@ -16,6 +16,7 @@ use std::{
 
 static OUTPUT: OnceLock<Option<SyncSender<Value>>> = OnceLock::new();
 static DROPPED: AtomicU64 = AtomicU64::new(0);
+static NEXT_JAVA_PROFILE: AtomicU64 = AtomicU64::new(1);
 
 pub fn start() {
     OUTPUT.get_or_init(|| {
@@ -62,6 +63,43 @@ pub fn event(record: impl FnOnce() -> Value) {
     {
         DROPPED.fetch_add(1, Relaxed);
     }
+}
+
+pub(crate) fn java_profile_request(provider: &str, operation: &str) -> Option<u64> {
+    if !enabled() {
+        return None;
+    }
+    let request_id = NEXT_JAVA_PROFILE.fetch_add(1, Relaxed);
+    event(|| json!({"event":"java_profile_request", "request_id":request_id,
+        "provider":provider, "operation":operation}));
+    Some(request_id)
+}
+
+pub(crate) fn java_profile_response(
+    request_id: u64,
+    provider: &str,
+    operation: &str,
+    response: &crate::error::Result<crate::profile::Profile>,
+) {
+    event(|| {
+        use crate::{error::Error, profile::Model};
+        let (outcome, profile) = match response {
+            Ok(profile) => ("success", Some(profile)),
+            Err(Error::NotFound) => ("absent", None),
+            Err(Error::Cancelled) => ("cancelled", None),
+            Err(_) => ("failed", None),
+        };
+        json!({"event":"java_profile_response", "request_id":request_id,
+            "provider":provider, "operation":operation, "outcome":outcome,
+            "skin":profile.is_some_and(|p| p.skin.is_some()),
+            "cape":profile.is_some_and(|p| p.cape.is_some()),
+            "elytra":profile.is_some_and(|p| p.elytra.is_some()),
+            "model":profile.map(|p| match p.model {
+                Model::Auto => "auto",
+                Model::Classic => "classic",
+                Model::Slim => "slim",
+            })})
+    });
 }
 
 fn fingerprint(value: &str) -> String {

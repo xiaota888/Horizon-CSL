@@ -70,6 +70,7 @@ fn load_one(resolver: &mut Resolver, registry: Arc<Registry>, id: &str) -> Strin
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn migration_matrix_recovers_from_fixture_crash_at_each_worker_stage() {
     let instance = root();
     let path = instance.path();
@@ -109,6 +110,7 @@ fn migration_matrix_recovers_from_fixture_crash_at_each_worker_stage() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn migration_matrix_retires_all_workers_when_approval_is_withdrawn_at_each_stage() {
     let instance = root();
     let path = instance.path();
@@ -147,6 +149,7 @@ fn migration_matrix_retires_all_workers_when_approval_is_withdrawn_at_each_stage
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn migration_commit_rechecks_approval_and_worker_liveness() {
     let instance = root();
     let path = instance.path();
@@ -196,6 +199,7 @@ fn migration_commit_rechecks_approval_and_worker_liveness() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn candidate_failure_after_commit_cannot_republish_the_revoked_generation() {
     let instance = root();
     let path = instance.path();
@@ -243,6 +247,7 @@ fn candidate_failure_after_commit_cannot_republish_the_revoked_generation() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn simultaneous_migrations_select_distinct_compiled_dependency_versions() {
     let instance = root();
     let path = instance.path();

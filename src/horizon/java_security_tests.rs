@@ -45,6 +45,53 @@ fn approve(root: &Path, id: &str, lock: &Value) {
 
 const LIB: (&str, &str, &str) = ("helper", "1.2.0", "locked-dependency.jar");
 
+#[test]
+#[ignore = "requires Java 21 Worker fixtures"]
+fn release_policy_keeps_approved_workers_until_restart() {
+    let instance = root();
+    let path = instance.path();
+    let cfg = config(&["first", "second"]);
+    let v1 = install(path, "first", "one", &fixtures().join("locked.jar"), &[LIB]).1;
+    approve(path, "first", &v1);
+    let open = || crate::profile::resolver::Resolver::new(
+        path.into(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))
+    ).unwrap();
+    let mut resolver = open();
+    let (_, sibling) = cfg.loadlist.split_first().unwrap();
+    let expected = Some("https://example.invalid/locked-Alice.png");
+    assert_eq!(lookup(&mut resolver, &cfg, "Alice").unwrap().skin.as_deref(), expected);
+    assert!(resolver.java_provider_resource(&cfg, &sibling[0], "fixture/binary.bin").is_ok());
+    let first_worker = status(&resolver, "first", "workerId");
+    let second_worker = status(&resolver, "second", "workerId");
+    let old_generation = status(&resolver, "first", "generation");
+    assert!(first_worker.is_string() && second_worker.is_string());
+    assert_ne!(first_worker, second_worker);
+
+    let v2 = install(path, "first", "two", &fixtures().join("locked.jar"),
+        &[("helper", "2.0.0", "locked-dependency-v2.jar")]).1;
+    approve(path, "first", &v2);
+    let mut changed = cfg.clone();
+    changed.loadlist[0].name = "renamed".into();
+    assert_eq!(lookup(&mut resolver, &changed, "Alice").unwrap().skin.as_deref(), expected);
+    assert!(resolver.java_provider_resource(&changed, &sibling[0], "fixture/binary.bin").is_ok());
+    assert_eq!(status(&resolver, "first", "workerId"), first_worker);
+    assert_eq!(status(&resolver, "second", "workerId"), second_worker);
+    assert_eq!(status(&resolver, "first", "generation"), old_generation);
+    assert_eq!(status(&resolver, "first", "restartRequired"), true);
+    assert_eq!(workers(path).len(), 2);
+
+    drop(resolver);
+    wait_for(Duration::from_secs(8), || workers(path).is_empty().then_some(()));
+    let mut restarted = open();
+    assert_eq!(lookup(&mut restarted, &changed, "Alice").unwrap().skin.as_deref(),
+        Some("https://example.invalid/locked-v2-Alice.png"));
+    assert!(restarted.java_provider_resource(&changed, &sibling[0], "fixture/binary.bin").is_ok());
+    assert_ne!(status(&restarted, "first", "generation"), old_generation);
+    assert_eq!(status(&restarted, "first", "restartRequired"), false);
+    drop(restarted);
+    wait_for(Duration::from_secs(8), || workers(path).is_empty().then_some(()));
+}
+
 fn status(resolver: &crate::profile::resolver::Resolver, id: &str, field: &str) -> Value {
     resolver
         .java_provider_status()
@@ -57,6 +104,7 @@ fn status(resolver: &crate::profile::resolver::Resolver, id: &str, field: &str) 
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn locked_dependency_is_loaded_and_lock_violations_are_isolated() {
     let instance = root();
     let root = instance.path();
@@ -175,6 +223,7 @@ fn locked_dependency_is_loaded_and_lock_violations_are_isolated() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn hot_update_rolls_back_until_a_healthy_generation_is_committed() {
     let instance = root();
     let root = instance.path();
@@ -254,6 +303,7 @@ fn hot_update_rolls_back_until_a_healthy_generation_is_committed() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn migration_commits_once_and_cancels_the_old_inflight_callback() {
     let instance = root();
     let path = instance.path();
@@ -303,6 +353,7 @@ fn migration_commits_once_and_cancels_the_old_inflight_callback() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn platform_boundary_probe_documents_file_network_and_limits() {
     let instance = root();
     let root = instance.path();
@@ -380,6 +431,7 @@ impl Identity {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn native_process_tree_stops_on_revoke_timeout_and_crash_without_stopping_sibling() {
     for (index, name) in ["Tree", "TreeSlow", "TreeCrash"].into_iter().enumerate() {
         let instance = root();
@@ -456,6 +508,7 @@ fn native_process_tree_stops_on_revoke_timeout_and_crash_without_stopping_siblin
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn requested_restricted_mode_is_enforced_or_startup_fails_closed() {
     let instance = root();
     let path = instance.path();
@@ -522,6 +575,7 @@ fn requested_restricted_mode_is_enforced_or_startup_fails_closed() {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn host_guardian_reclaims_two_real_worker_trees_after_exit_and_signals() {
     use std::{
         os::unix::process::ExitStatusExt,
@@ -557,7 +611,7 @@ fn host_guardian_reclaims_two_real_worker_trees_after_exit_and_signals() {
         let instance = root();
         let path = instance.path();
         let mut host = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact","horizon::runtime::java_security_tests::host_guardian_reclaims_two_real_worker_trees_after_exit_and_signals","--nocapture"])
+            .args(["--ignored","--exact","horizon::runtime::java_security_tests::host_guardian_reclaims_two_real_worker_trees_after_exit_and_signals","--nocapture"])
             .env(MARKER, path)
             .stdin(Stdio::null())
             .spawn().unwrap();
@@ -604,6 +658,7 @@ fn host_guardian_reclaims_two_real_worker_trees_after_exit_and_signals() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn concurrent_migrations_commit_independently_across_crash_and_revocation() {
     let instance = root();
     let path = instance.path();
@@ -715,6 +770,7 @@ fn concurrent_migrations_commit_independently_across_crash_and_revocation() {
 }
 
 #[test]
+#[ignore = "requires Java 21 Worker fixtures"]
 fn candidate_exiting_after_health_does_not_replace_a_live_provider() {
     let instance = root();
     let path = instance.path();

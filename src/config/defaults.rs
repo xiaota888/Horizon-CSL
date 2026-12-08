@@ -1,6 +1,24 @@
 use super::Source;
 use serde_json::json;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn priority(name: &str) -> Option<i32> {
+    Some(match name {
+        "GameProfile" => 50,
+        "Mojang" => 100,
+        "LittleSkin" => 200,
+        "BlessingSkin" => 300,
+        "ElyBy" => 400,
+        "TLauncher" => 550,
+        "GlitchlessGames" => 700,
+        "LocalSkin" => 710,
+        "MinecraftCapes" => 800,
+        "OptiFine" => 810,
+        "CloakPlus" => 840,
+        _ => return None,
+    })
+}
+
 // 来源：MCCustomSkinLoader v15.1 的 IDefaultProfile，按 getPriority 升序。
 pub fn sources() -> Vec<Source> {
     let values = json!([

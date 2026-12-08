@@ -1,0 +1,9 @@
+{
+  "horizon_csl.settings.cape": "Capes",
+  "horizon_csl.settings.cape.help": "Show capes resolved by Horizon CSL.",
+  "horizon_csl.settings.transparent_skin": "Transparent skin",
+  "horizon_csl.settings.transparent_skin.help": "Preserve supported skin transparency.",
+  "horizon_csl.settings.use_json": "Use JSON setting",
+  "horizon_csl.settings.on": "Enabled",
+  "horizon_csl.settings.off": "Disabled"
+}

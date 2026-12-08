@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Locally approved Java providers. Rust owns registration, revocation and publication.
+mod discovery;
 mod migration;
 mod platform;
 mod process;
 mod protocol;
+mod release;
 mod scratch;
 pub(crate) use scratch::recover as recover_scratch;
+pub(crate) use release::Release;
 
 use crate::{
     config::{Config, Source, java_provider_id},
@@ -28,6 +31,25 @@ use std::{
 
 type WorkerId = uuid::fmt::Simple;
 
+fn decode_profile(fields: &[String]) -> Result<Profile> {
+    match fields {
+        [status] if status == "absent" => Err(Error::NotFound),
+        [skin, cape, elytra, model] => Ok(Profile {
+            skin: protocol::decode_text(skin, 8192)?.filter(|s| !s.is_empty()),
+            cape: protocol::decode_text(cape, 8192)?.filter(|s| !s.is_empty()),
+            elytra: protocol::decode_text(elytra, 8192)?.filter(|s| !s.is_empty()),
+            model: match protocol::decode_text(model, 64)?.as_deref() {
+                Some("slim") => Model::Slim,
+                Some("classic" | "default") => Model::Classic,
+                _ => Model::Auto,
+            },
+        }),
+        _ => Err(Error::Invalid(
+            "unexpected Java Worker Profile response".into(),
+        )),
+    }
+}
+
 const POLL: Duration = Duration::from_millis(20);
 const MAX_PROVIDERS: usize = 8;
 const JARS: [&str; 4] = [
@@ -44,6 +66,9 @@ struct Approval {
     format: String,
     sha256: String,
     version: Option<String>,
+    #[serde(default)]
+    discover: bool,
+    java_isolation: Option<String>,
     #[serde(default)]
     dependencies: Vec<Dependency>,
 }
@@ -74,6 +99,7 @@ struct Artifact {
 struct Plan {
     root: PathBuf,
     source: [u8; 32],
+    discovered: bool,
     runtime: [Artifact; JARS.len()],
     archive: Artifact,
     schema: u32,
@@ -162,13 +188,31 @@ fn valid_label(value: &str) -> bool {
 }
 
 impl Plan {
+    fn restricted(source: &Source) -> Result<bool> {
+        match source.options.get("javaIsolation") {
+            None => Ok(false),
+            Some(value) if value.as_str() == Some("basic") => Ok(false),
+            Some(value) if value.as_str() == Some("restricted") => Ok(true),
+            Some(_) => Err(Error::Invalid("unsupported Java isolation mode".into())),
+        }
+    }
+
     fn load(root: &Path, id: &str, source: &Source, kit: &Kit) -> Result<Self> {
+        Self::load_installation(root, id, source, kit, false)
+    }
+
+    fn load_installation(root: &Path, id: &str, source: &Source, kit: &Kit, discovered: bool) -> Result<Self> {
         let approval: Approval = serde_json::from_slice(&super::resolver::local(
             root,
             &format!("JavaProviders/{id}.json"),
             4096,
         )?)?;
-        if !matches!(approval.schema, 1 | 2) || !matches!(approval.format.as_str(), "jar" | "zip") {
+        if approval.discover != discovered
+            || (discovered && approval.schema != 1)
+            || (!discovered && approval.java_isolation.is_some())
+            || !matches!(approval.schema, 1 | 2)
+            || !matches!(approval.format.as_str(), "jar" | "zip")
+        {
             return Err(Error::Invalid("unsupported Java Provider approval".into()));
         }
         let mut seen = BTreeSet::new();
@@ -176,7 +220,12 @@ impl Plan {
         let mut dependencies = Vec::new();
         let archive_path = match (approval.schema, &approval.version) {
             (1, None) if approval.dependencies.is_empty() => {
-                format!("JavaProviders/{id}.{}", approval.format)
+                let folder = if discovered { "Plugins" } else { "JavaProviders" };
+                let path = format!("{folder}/{id}.{}", approval.format);
+                if discovered && root.join(&path).canonicalize()? != root.join(&path) {
+                    return Err(Error::Security("discovered archive must be instance-local".into()));
+                }
+                path
             }
             (2, Some(version)) if valid_label(version) && approval.dependencies.len() <= 8 => {
                 let directory = format!("JavaProviders/{id}/{version}");
@@ -255,15 +304,19 @@ impl Plan {
                 kit.sha256[index].clone(),
             )
         };
-        let restricted = match source.options.get("javaIsolation") {
-            None => false,
-            Some(value) if value.as_str() == Some("basic") => false,
-            Some(value) if value.as_str() == Some("restricted") => true,
-            Some(_) => return Err(Error::Invalid("unsupported Java isolation mode".into())),
+        let restricted = if discovered {
+            match approval.java_isolation.as_deref() {
+                None | Some("basic") => false,
+                Some("restricted") => true,
+                _ => return Err(Error::Invalid("unsupported Java isolation mode".into())),
+            }
+        } else {
+            Self::restricted(source)?
         };
         Ok(Self {
             root: root.into(),
             source: source.fingerprint(),
+            discovered,
             runtime: [
                 artifact(worker, 0)?,
                 artifact(authlib, 1)?,
@@ -290,7 +343,16 @@ pub(crate) struct Registry(
 );
 
 impl Registry {
+    fn load_at_start(root: &Path, config: &Config) -> Self {
+        Self::scan_installations(root, config, &Self::default())
+    }
+
+    #[cfg(test)]
     pub(crate) fn refresh(root: &Path, config: &Config, previous: &Self) -> Self {
+        Self::scan_installations(root, config, previous)
+    }
+
+    fn scan_installations(root: &Path, config: &Config, previous: &Self) -> Self {
         let mut sources = config
             .loadlist
             .iter()
@@ -428,6 +490,7 @@ impl Registry {
                 "lastStartUnixSeconds": status.started,
                 "lastRevocation": status.revocation,
                 "migration": updates.outcome(id),
+                "restartRequired": updates.restart_required(id),
             }));
         }
         for id in updates.ids() {
@@ -435,6 +498,7 @@ impl Registry {
                 let outcome = updates.outcome(id);
                 rows.push(serde_json::json!({
                     "providerId": id, "approval": "unavailable", "migration": outcome,
+                    "restartRequired": updates.restart_required(id),
                     "lastRevocation": (outcome == "revoked").then_some("approval_or_source_removed"),
                 }));
             }
@@ -466,7 +530,11 @@ impl Registry {
             .ok_or_else(|| Error::Invalid("invalid Java Provider ID".into()))?;
         self.0
             .get(id)
-            .filter(|entry| entry.plan.source == source.fingerprint() && entry.lease.active())
+            .filter(|entry| entry.lease.active() && if entry.plan.discovered {
+                migration::lock(&entry.discovery_sources).contains(&source.fingerprint())
+            } else {
+                entry.plan.source == source.fingerprint()
+            })
             .map(Arc::as_ref)
             .ok_or_else(|| Error::Network(format!("Java Provider {id} unavailable or revoked")))
     }
@@ -485,25 +553,22 @@ impl Registry {
             return Err(Error::Invalid("invalid Java GameProfile name".into()));
         }
         let uuid = uuid::Uuid::from_u128(id).hyphenated().to_string();
-        let fields = self
-            .provider(source)?
-            .call("PROFILE", vec![uuid, name.into()], cancelled)?;
-        match fields.as_slice() {
-            [status] if status == "absent" => Err(Error::NotFound),
-            [skin, cape, elytra, model] => Ok(Profile {
-                skin: protocol::decode_text(skin, 8192)?.filter(|s| !s.is_empty()),
-                cape: protocol::decode_text(cape, 8192)?.filter(|s| !s.is_empty()),
-                elytra: protocol::decode_text(elytra, 8192)?.filter(|s| !s.is_empty()),
-                model: match protocol::decode_text(model, 64)?.as_deref() {
-                    Some("slim") => Model::Slim,
-                    Some("classic" | "default") => Model::Classic,
-                    _ => Model::Auto,
-                },
-            }),
-            _ => Err(Error::Invalid(
-                "unexpected Java Worker Profile response".into(),
-            )),
+        let provider = self.provider(source)?;
+        let mut args = vec![uuid, name.into()];
+        let op = if provider.plan.discovered {
+            discovery::site_args(source, &mut args)?;
+            "PROFILE_SITE"
+        } else {
+            "PROFILE"
+        };
+        let request_id = crate::horizon::diagnostics::java_profile_request(&provider.lease.id, op);
+        let response = provider.call(op, args, cancelled).and_then(|fields| decode_profile(&fields));
+        if let Some(request_id) = request_id {
+            crate::horizon::diagnostics::java_profile_response(
+                request_id, &provider.lease.id, op, &response,
+            );
         }
+        response
     }
 
     pub(super) fn resource(
@@ -589,6 +654,7 @@ impl Lease {
 }
 
 struct Provider {
+    discovery_sources: Mutex<BTreeSet<[u8; 32]>>,
     plan: Arc<Plan>,
     lease: Arc<Lease>,
     fingerprint: [u8; 32],
@@ -619,6 +685,7 @@ impl Provider {
         hash.update(plan.source);
         hash.update(generation.as_uuid().as_bytes());
         Self {
+            discovery_sources: Mutex::default(),
             plan: Arc::new(plan),
             lease: Arc::new(Lease {
                 id: id.into(),

@@ -1,8 +1,10 @@
 id = "horizon_csl"
 name = "Horizon CSL"
-version = "0.3.0"
-description = "CSL 配置与皮肤加载的原生 Rust 移植，开发预览版"
-authors = ["xiaota"]
+version = "0.3.0-alpha.1"
+description = "在 Horizon 中加载皮肤、披风和鞘翅纹理。\nSkins, capes, and Elytra textures for Horizon.\n\nQQ: 522220599"
+authors = ["xiaota888"]
+homepage = "https://github.com/xiaota888/Horizon-CSL"
+issues = "https://github.com/xiaota888/Horizon-CSL/issues"
 license = "GPL-3.0-only"
 # A native mod: Rust in src/, compiled by the launcher against the game build [native] pins, beside data/ and assets/.
 api = "0.2"
