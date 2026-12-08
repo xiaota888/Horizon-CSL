@@ -1,10 +1,13 @@
-# Horizon CSL
+<h1 align="center">Horizon CSL</h1>
 
 <p align="center"><strong>Horizon 的原生 Rust 客户端纹理加载器</strong></p>
 
 <p align="center">
-  <a href="https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1"><img src="https://img.shields.io/badge/0.3.0--alpha.1-%E9%A2%84%E5%8F%91%E5%B8%83-516778" alt="0.3.0-alpha.1 预发布"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-57606a" alt="GPL-3.0-only"></a>
+  <a href="https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1"><img src="https://img.shields.io/badge/Version-0.3.0--alpha.1-b25a7a?style=flat-square&amp;labelColor=4f5152" alt="Version 0.3.0-alpha.1 (pre-release)"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-4076a4?style=flat-square&amp;labelColor=4f5152" alt="License GPL-3.0-only"></a>
+  <a href="BUILD.md"><img src="https://img.shields.io/badge/Minecraft-26.3-4f806a?style=flat-square&amp;labelColor=4f5152" alt="Minecraft Java 26.3"></a>
+  <a href="https://playhorizon.dev/"><img src="https://img.shields.io/badge/Loader-Horizon-9b6e2e?style=flat-square&amp;labelColor=4f5152" alt="Horizon Loader"></a>
+  <a href="BUILD.md"><img src="https://img.shields.io/badge/Rust-1.99.1-a76015?style=flat-square&amp;labelColor=4f5152" alt="Build toolchain Rust 1.99.1"></a>
 </p>
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
@@ -13,8 +16,9 @@
 
 以 Java CustomSkinLoader v15.1 为参考，在 Horizon 中加载玩家皮肤、披风、独立鞘翅和玩家头颅纹理。支持已验证的皮肤站协议与本地 PNG，可沿用兼容的 CSL 配置。
 
-<p align="center"><img src="docs/media/alpha.1-cape.webp" width="896" alt="Windows Horizon 单人世界中，玩家背部显示自定义披风"></p>
-<p align="center"><sub>固定 Horizon 构建上的实机画面 · Windows 单人世界中的自定义披风</sub></p>
+![Windows Horizon 单人世界中，玩家背部显示自定义披风](docs/media/alpha.1-cape.webp)
+
+<sub>固定 Horizon 构建上的实机画面 · Windows 单人世界中的自定义披风</sub>
 
 ## 版本与状态
 

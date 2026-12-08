@@ -1,10 +1,13 @@
-# Horizon CSL
+<h1 align="center">Horizon CSL</h1>
 
 <p align="center"><strong>A native Rust client texture loader for Horizon</strong></p>
 
 <p align="center">
-  <a href="https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1"><img src="https://img.shields.io/badge/0.3.0--alpha.1-Pre--release-516778" alt="0.3.0-alpha.1 pre-release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-57606a" alt="GPL-3.0-only"></a>
+  <a href="https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1"><img src="https://img.shields.io/badge/Version-0.3.0--alpha.1-b25a7a?style=flat-square&amp;labelColor=4f5152" alt="Version 0.3.0-alpha.1 (pre-release)"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-4076a4?style=flat-square&amp;labelColor=4f5152" alt="License GPL-3.0-only"></a>
+  <a href="BUILD.md"><img src="https://img.shields.io/badge/Minecraft-26.3-4f806a?style=flat-square&amp;labelColor=4f5152" alt="Minecraft Java 26.3"></a>
+  <a href="https://playhorizon.dev/"><img src="https://img.shields.io/badge/Loader-Horizon-9b6e2e?style=flat-square&amp;labelColor=4f5152" alt="Horizon Loader"></a>
+  <a href="BUILD.md"><img src="https://img.shields.io/badge/Rust-1.99.1-a76015?style=flat-square&amp;labelColor=4f5152" alt="Build toolchain Rust 1.99.1"></a>
 </p>
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
@@ -13,13 +16,14 @@
 
 Horizon CSL brings player skins, capes, separate Elytra wings, and player head textures to Horizon. It follows Java CustomSkinLoader v15.1, supports verified skin-server protocols and local PNGs, and can reuse compatible CSL configurations.
 
-<p align="center"><img src="docs/media/alpha.1-cape.webp" width="896" alt="A player wearing a custom cape in a Horizon single-player world on Windows"></p>
-<p align="center"><sub>In-game capture from the pinned Horizon build · Custom cape in a Windows single-player world</sub></p>
+![A player wearing a custom cape in a Horizon single-player world on Windows](docs/media/alpha.1-cape.webp)
+
+<sub>In-game capture from the pinned Horizon build · Custom cape in a Windows single-player world</sub>
 
 ## Version and status
 
 > [!IMPORTANT]
-> **0.3.0-alpha.1 is now available as a public Alpha pre-release for testers.** The Horizon LAN sender can still omit component 72 from player head items, which blocks the RC. [Download Alpha.1](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1) · [Pre-release notes](docs/releases/0.3.0-alpha.1.en.md) · [Known limitations](#known-limitations)
+> **0.3.0-alpha.1 is now available as a public Alpha pre-release for testers.** The Horizon LAN sender can still omit component 72 from player head items, which blocks the RC. [Download Alpha.1](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1) · [Pre-release notes](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1#user-content-english) · [Known limitations](#known-limitations)
 
 Alpha.1 fixes two reproducible issues. An approved, uniquely matched auto-discovered Java provider keeps its startup settings when ordinary Loader options are edited during play and applies the new values after restart. A valid animated cape shows the first physical frame of its PNG when its residency budget is exhausted, and a later refresh can request budget again. [Changelog](CHANGELOG.en.md)
 
