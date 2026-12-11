@@ -23,7 +23,7 @@
 ## 版本与状态
 
 > [!IMPORTANT]
-> **0.3.0-alpha.1 已公开发布，属于面向测试者的 Alpha 预发布版。** Horizon LAN 发送端仍可能漏发物品头颅的组件 72，继续阻断 RC。 [下载 Alpha.1](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1) · [预发布说明](docs/releases/0.3.0-alpha.1.zh-CN.md) · [已知限制](#已知限制)
+> **0.3.0-alpha.1 已公开发布，属于面向测试者的 Alpha 预发布版。** 通用包整体验收为 **PARTIAL_SUCCESS**：Windows 已有实机通过证据，Linux 尚未完成进入世界及皮肤、披风显示验收。 Horizon LAN 发送端仍可能漏发物品头颅的组件 72，继续阻断 RC。 [下载 Alpha.1](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1) · [预发布说明](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1) · [已知限制](#已知限制)
 
 Alpha.1 修复了两处可复现的问题。已批准且唯一匹配的 Java 自动发现来源，运行中编辑普通 Loader 选项后，会沿用启动时的设置，重启再应用新值。有效动画披风遇到驻留预算上限时以 PNG 的第一物理帧显示，后续刷新可以重新申请预算。 [更新日志](CHANGELOG.md)
 
@@ -36,15 +36,17 @@ Alpha.1 修复了两处可复现的问题。已批准且唯一匹配的 Java 自
 | 环境 | Alpha 预发布验收范围 |
 | --- | --- |
 | Windows x64 | 固定 SDK 检查、HMOD 打包、官方 Launcher Native Build 与单人世界实测通过 |
-| Ubuntu WSL2 x86_64 | 固定 SDK 检查、HMOD 打包与官方 Launcher Native Build 通过。本轮游戏画面未运行 |
+| Ubuntu WSL2 x86_64 | 同一通用 HMOD 的官方 Launcher Native Build 与资源注册通过。Linux 启动遇到宿主原版资源缺失，后续官方资源准备因缺少 `multi-noise biome parameter tables` 退出 1；尚未进入世界，皮肤和披风显示未测试 |
 | 原生 Linux 硬件 Vulkan、macOS、移动端和其他启动器 | 同等实机验收待补。NCLR Native 与 WASM 的处理状态见下方 |
 
 ### 安装步骤
 
 1. 在官方 Launcher 创建或复制测试实例，选择上述 Minecraft 与 Horizon 版本。
-2. 下载 Alpha.1 的 [Windows x64 HMOD](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1-windows-x64.hmod) 或 [Linux x64 HMOD](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1-linux-x64.hmod)，按 [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/SHA256SUMS.txt) 核对 SHA-256。[源码 ZIP](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1-source.zip) 可用于审阅或自行构建。
+2. 下载 Alpha.1 的 [通用 HMOD：Horizon-CSL-0.3.0-alpha.1.hmod](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1.hmod)（Windows 与 Linux 使用同一文件），按 [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/SHA256SUMS.txt) 核对 SHA-256。[源码 ZIP](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1-source.zip) 可用于审阅或自行构建。
 3. 打开实例的 **Mods** 页面，导入并启用 `.hmod`。确认来源后，在 Launcher 提示时批准原生代码并运行 **Native Build**。HMOD 包含源代码，Launcher 使用固定 SDK 为当前平台编译。
 4. 启动实例，先在单人世界检查皮肤和披风。首次查询会在实例玩家目录创建 `CustomSkinLoader/CustomSkinLoader.json`。 [配置参考](docs/configuration.md)
+
+在游戏中打开 **选项 → 模组 → Horizon CSL → Config**，可为 **披风** 和 **皮肤透明度** 选择 **使用 JSON 配置 / 开启 / 关闭**。所选覆盖值会保存并在运行中应用，原始 JSON 保留；来源顺序和权限仍由配置文件管理。
 
 ### 从 Preview.2 升级或回退
 
@@ -119,7 +121,7 @@ flowchart TD
 | 启动器与 Worker 边界 | NCLR Native/WASM 验证暂停，等待上游回复。Windows 强隔离 AppContainer/LPAC 方案暂停。MXC 隔离副本的同目录硬链接被拒，相关尝试已停止。生产 Worker 按重启应用更改，运行时热迁移保持关闭 |
 | 披风预算与侧车组合 | 首次加载时预算耗尽，随后同一 PNG 的 `.mcmeta` 侧车被拒或暂不可用时，整张条带可能替代首帧。此连续场景来自静态审查，尚待复现 |
 
-Linux 本轮游戏画面、其他启动器实机以及多人长时资源压力仍待验。 [Alpha.1 预发布说明](docs/releases/0.3.0-alpha.1.zh-CN.md) · [完整已知问题](KNOWN_ISSUES.md) · [Worker 平台边界](docs/java-worker-isolation.md)
+Linux 游戏内验收因宿主资源准备失败而阻断，现有证据不能将其归因于 HMOD 本身故障；其他启动器实机和多人长时资源压力仍待验。 [Alpha.1 预发布说明](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1) · [完整已知问题](KNOWN_ISSUES.md) · [Worker 平台边界](docs/java-worker-isolation.md)
 
 ## 构建与验证
 
@@ -131,7 +133,7 @@ cargo test --locked --lib
 cargo horizon-mod build
 ```
 
-普通 Cargo 测试覆盖 Rust 库逻辑。宿主注入点的编译和链接由官方 Launcher **Native Build** 验证。预发布验收另外在 Windows 运行了需独立 JDK 21 夹具的 Worker 测试，并在实际单人世界观察到披风帧切换和高清纹理上传。 [平台矩阵与验收范围](docs/releases/0.3.0-alpha.1.zh-CN.md) · [构建产物](BUILD.md#native-模组和产物)
+普通 Cargo 测试覆盖 Rust 库逻辑。宿主注入点的编译和链接由官方 Launcher **Native Build** 验证。历史 Alpha.1 自动化记录为：Windows Rust 243 项通过、0 失败、23 忽略；另行运行的 Windows Java 21 夹具 23 项通过；Ubuntu WSL2 Rust 245 项通过、0 失败、24 忽略。忽略项不计入通过数，本次 README 审查未重跑这些测试。Windows 已有单人世界中的披风帧切换和高清纹理上传证据；双端构建通过不等于 Linux 游戏内验收通过。 [平台矩阵与验收范围](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1) · [构建产物](BUILD.md#native-模组和产物)
 
 ## 反馈与联系
 
