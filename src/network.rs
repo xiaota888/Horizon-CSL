@@ -791,7 +791,7 @@ fn user_agent_for_version(value: Option<&str>, version: &str) -> String {
                 .replace("{CSL_VERSION}", "15.1")
                 .replace("{MINECRAFT_VERSION}", "26.3")
                 .replace("{MOD_LOADER_NAME}", "Horizon")
-                .replace("{MOD_LOADER_VERSION}", "f1bb66f")
+                .replace("{MOD_LOADER_VERSION}", crate::HORIZON_BUILD)
                 .replace("{JAVA_VERSION}", "not-applicable")
         },
     )

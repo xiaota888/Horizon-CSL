@@ -71,7 +71,7 @@ class LauncherIsolation(unittest.TestCase):
         (api / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
         (sdk / "api.lock").write_bytes(b"official lock fixture")
         (sdk / "sdk.json").write_bytes(json_bytes({
-            "build": {"commit": "f1bb66f353cf67f2aa4665293fc75c8d91186fc7", "game": "26.3"},
+            "build": {"commit": "c666da0ce8ba97d5542e9d321d40f9df10455e29", "game": "26.3"},
             "package_format": 6, "content_api": "0.2", "toolchain": {"rust": "1.99.1"},
         }))
         return sdk

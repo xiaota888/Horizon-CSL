@@ -124,7 +124,53 @@ fn uuid_retry_after(result: &LoadResult<Ready>, ttl: u64) -> Duration {
     };
     Duration::from_secs(seconds)
 }
+const MAX_PLAYERS: usize = 512;
+const MAX_HEADS: usize = 256;
+const RETRY_DELAY: Duration = Duration::from_secs(2);
+
+// 前排保留本机和可见实体，超出预算时每轮只替换尾部的一小批。
+#[derive(Default)]
+struct RosterWindow {
+    offset: usize,
+    changed: Option<Instant>,
+}
+
+impl RosterWindow {
+    fn select(&mut self, players: &mut Vec<Identity>, now: Instant) {
+        if players.len() <= MAX_PLAYERS {
+            *self = Self::default();
+            return;
+        }
+        const BATCH: usize = 32;
+        let tail = &mut players[MAX_PLAYERS - BATCH..];
+        if now.duration_since(*self.changed.get_or_insert(now)) >= Duration::from_secs(5) {
+            self.offset = (self.offset + BATCH) % tail.len();
+            self.changed = Some(now);
+        }
+        self.offset %= tail.len();
+        tail.rotate_left(self.offset);
+        players.truncate(MAX_PLAYERS);
+    }
+}
+
+fn initial_player(identity: &Identity) -> Option<Ready> {
+    if !identity.player {
+        return None;
+    }
+    let mut ready = Ready::empty(identity.uuid, 2);
+    // 没有服务器资料的首次等待保留宿主结果。发生换版或属性待验证时必须隔离旧槽。
+    if identity.revision == 0 && identity.texture_property.is_none() {
+        ready.skin = Change::Keep;
+        ready.cape = Change::Keep;
+        ready.elytra = Change::Keep;
+    }
+    Some(ready)
+}
+
 struct Runtime {
+    loader: std::thread::JoinHandle<()>,
+    retry_after: Option<Instant>,
+    roster: RosterWindow,
     root: PathBuf,
     jobs: mpsc::SyncSender<Job>,
     answers: mpsc::Receiver<(Identity, u64, u64, u64, LoadResult<Ready>)>,
@@ -238,7 +284,7 @@ impl Runtime {
         let worker_root = root.clone();
         let stop = cancel.clone();
         // 配置生成、PNG 解码均在工作线程；游戏调用只提交不可变身份数据。
-        std::thread::Builder::new()
+        let loader = std::thread::Builder::new()
             .name("Horizon CSL loader".into())
             .spawn(move || {
                 let mut store = match ConfigStore::open(&worker_root) {
@@ -285,13 +331,14 @@ impl Runtime {
                 }
                 let receiver = Arc::new(Mutex::new(rx));
                 let pool_size = store.current().thread_pool_size;
+                let mut workers = Vec::with_capacity(pool_size);
                 for number in 0..pool_size {
                     let rx = receiver.clone();
                     let send = send.clone();
                     let stop = stop.clone();
                     let settings = worker_settings.clone();
                     let mut resolver = resolver.fork();
-                    if let Err(e) = std::thread::Builder::new()
+                    match std::thread::Builder::new()
                         .name(format!("Horizon CSL worker {number}"))
                         .spawn(move || {
                             while !stop.load(Ordering::Acquire) {
@@ -339,8 +386,13 @@ impl Runtime {
                             }
                         })
                     {
-                        log::error!("Horizon CSL 工作线程启动失败：{e}");
+                        Ok(worker) => workers.push(worker),
+                        Err(e) => log::error!("Horizon CSL 工作线程启动失败：{e}"),
                     }
+                }
+                if workers.is_empty() {
+                    java.retire_missing(&Default::default());
+                    return;
                 }
                 let mut checked = Instant::now();
                 let mut modified = std::fs::metadata(worker_root.join("CustomSkinLoader.json"))
@@ -350,6 +402,10 @@ impl Runtime {
                     std::thread::sleep(Duration::from_millis(100));
                     if checked.elapsed() >= Duration::from_secs(1) {
                         checked = Instant::now();
+                        if workers.iter().all(std::thread::JoinHandle::is_finished) {
+                            log::error!("Horizon CSL 所有工作线程已退出，准备重新初始化");
+                            break;
+                        }
                         let next = std::fs::metadata(worker_root.join("CustomSkinLoader.json"))
                             .and_then(|m| m.modified())
                             .ok();
@@ -412,6 +468,9 @@ impl Runtime {
                 java.retire_missing(&Default::default());
             })?;
         Ok(Self {
+            loader,
+            retry_after: None,
+            roster: RosterWindow::default(),
             root,
             jobs: tx,
             answers,
@@ -435,14 +494,32 @@ pub fn poll(root: PathBuf, players: Vec<Identity>) -> Vec<Ready> {
     poll_inner(root, players, false)
 }
 
-fn poll_inner(root: PathBuf, players: Vec<Identity>, full_roster: bool) -> Vec<Ready> {
+fn poll_inner(root: PathBuf, mut players: Vec<Identity>, full_roster: bool) -> Vec<Ready> {
     let Ok(mut guard) = ACTIVE.get_or_init(|| Mutex::new(None)).try_lock() else {
         return Vec::new();
     };
+    // 只在旧加载线程已结束时重建，游戏线程不 join，不做文件 I/O。
+    let now = Instant::now();
+    if let Some(runtime) = guard.as_mut()
+        && runtime.root == root
+        && runtime.loader.is_finished()
+    {
+        if now < *runtime.retry_after.get_or_insert(now + RETRY_DELAY) {
+            return Vec::new();
+        }
+        *guard = None;
+    }
     if guard.as_ref().is_none_or(|r| r.root != root) {
-        *guard = match Runtime::start(root) {
+        static SPAWN_FAILURE: Mutex<Option<(PathBuf, Instant)>> = Mutex::new(None);
+        let mut retry = SPAWN_FAILURE.lock().unwrap_or_else(|e| e.into_inner());
+        if retry.as_ref().is_some_and(|(path, until)| path == &root && now < *until) {
+            return Vec::new();
+        }
+        *retry = None;
+        *guard = match Runtime::start(root.clone()) {
             Ok(r) => Some(r),
             Err(e) => {
+                *retry = Some((root, now + RETRY_DELAY));
                 log::error!("Horizon CSL 工作线程启动失败：{e}");
                 None
             }
@@ -459,12 +536,14 @@ fn poll_inner(root: PathBuf, players: Vec<Identity>, full_roster: bool) -> Vec<R
     let epoch = super::server_profiles::epoch();
     if runtime.epoch != epoch {
         runtime.records.clear();
+        runtime.roster = RosterWindow::default();
         runtime.epoch = epoch;
     }
     if full_roster {
+        players.retain(|identity| identity.player && identity.epoch == epoch);
+        runtime.roster.select(&mut players, now);
         retain_current_players(&mut runtime.records, &players);
     }
-    let now = Instant::now();
     if runtime.applied_generation != generation {
         for (identity, record) in &mut runtime.records {
             record.refresh_settings(identity, &settings, now);
@@ -550,24 +629,40 @@ fn poll_inner(root: PathBuf, players: Vec<Identity>, full_roster: bool) -> Vec<R
         v.pending || now.duration_since(v.last.max(v.seen)) < limit
     });
     let mut ready = Vec::new();
-    for identity in players.into_iter().take(512) {
+    let mut non_players = if full_roster {
+        0
+    } else {
+        runtime.records.keys().filter(|id| !id.player).count()
+    };
+    for identity in players.into_iter().take(MAX_PLAYERS) {
         if identity.epoch != epoch {
             continue;
         }
-        if identity.player {
-            runtime
-                .records
-                .retain(|id, _| !id.player || id.uuid != identity.uuid || id == &identity);
+        if !full_roster && identity.player {
+            runtime.records.retain(|id, _| !id.player || id.uuid != identity.uuid || id == &identity);
         }
-        if !runtime.records.contains_key(&identity) && runtime.records.len() >= 512 {
-            continue;
-        }
-        let record = runtime.records.entry(identity.clone()).or_insert(Record {
-            ready: if identity.player {
-                Some(Ready::empty(identity.uuid, 2))
+        if !runtime.records.contains_key(&identity) {
+            if identity.player {
+                if !full_roster && runtime.records.len() - non_players >= MAX_PLAYERS {
+                    continue;
+                }
             } else {
-                None
-            },
+                if non_players >= MAX_HEADS {
+                    // 新画面无需等待普通缓存过期。保留本帧近期绘制及正在解析的头颅。
+                    let victim = runtime.records.iter()
+                        .filter(|(id, record)| !id.player && !record.pending
+                            && now.duration_since(record.seen) >= Duration::from_secs(1))
+                        .min_by_key(|(_, record)| record.seen)
+                        .map(|(id, _)| id.clone());
+                    let Some(victim) = victim else { continue };
+                    runtime.records.remove(&victim);
+                } else {
+                    non_players += 1;
+                }
+            }
+        }
+        let record = runtime.records.entry(identity.clone()).or_insert_with(|| Record {
+            ready: initial_player(&identity),
             pending: false,
             last: now - Duration::from_secs(60),
             generation,

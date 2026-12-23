@@ -1460,3 +1460,73 @@ mod declared_profile_rejection {
         fixture.finish();
     }
 }
+
+#[test]
+fn overflow_roster_serves_the_tail_and_preserves_first_player() {
+    let now = Instant::now();
+    let mut window = RosterWindow::default();
+    let mut seen = HashSet::new();
+    for round in 0..6 {
+        let mut players: Vec<_> = (0..609).map(|uuid| Identity {
+            player: true, ..Identity::new(uuid, "Alex".into())
+        }).collect();
+        window.select(&mut players, now + Duration::from_secs(round * 5));
+        assert_eq!(players.len(), MAX_PLAYERS);
+        assert_eq!(players[0].uuid, 0);
+        seen.extend(players.into_iter().map(|id| id.uuid));
+    }
+    assert_eq!(seen.len(), 609);
+}
+
+#[test]
+fn first_wait_preserves_host_but_new_property_or_revision_clears_old_aliases() {
+    let mut id = Identity { player: true, ..Identity::new(3, "Alex".into()) };
+    let waiting = initial_player(&id).unwrap();
+    assert!(matches!(waiting.skin, Change::Keep));
+    assert!(matches!(waiting.cape, Change::Keep));
+    assert!(matches!(waiting.elytra, Change::Keep));
+    id.texture_property = Some("pending".into());
+    assert!(matches!(initial_player(&id).unwrap().skin, Change::Clear));
+    id.texture_property = None;
+    id.revision = 2;
+    assert!(matches!(initial_player(&id).unwrap().skin, Change::Clear));
+}
+
+#[test]
+fn same_root_recovers_after_failed_open_and_players_survive_full_head_cache() {
+    let temp = crate::test_suite::tempfile::tempdir().unwrap();
+    let root = temp.path().join("CustomSkinLoader");
+    std::fs::write(&root, b"temporarily blocked").unwrap();
+    stop();
+    poll(root.clone(), vec![]);
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        if ACTIVE.get().unwrap().lock().unwrap().as_ref().unwrap().loader.is_finished() {
+            break;
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    poll(root.clone(), vec![]);
+    std::fs::remove_file(&root).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("CustomSkinLoader.json"), br#"{"loadlist":[{"name":"LocalSkin","type":"Legacy","skin":"LocalSkin/skins/{USERNAME}.png"}]}"#).unwrap();
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        poll(root.clone(), vec![]);
+        if ACTIVE.get().unwrap().lock().unwrap().as_ref().unwrap().settings.read().unwrap().is_some() {
+            break;
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let heads = (1..=MAX_HEADS + 1).map(|i| Identity {
+        head: true, ..Identity::new(i as u128, format!("Head{i}"))
+    }).collect();
+    poll(root.clone(), heads);
+    let me = Identity { player: true, ..Identity::new(9999, "Me".into()) };
+    let results = poll_players(root, vec![me]);
+    assert_eq!(results[0].uuid, 9999);
+    assert_eq!(ACTIVE.get().unwrap().lock().unwrap().as_ref().unwrap().records.len(), MAX_HEADS + 1);
+    stop();
+}

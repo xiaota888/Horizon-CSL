@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.md)
 
+## 1.0.0 · Horizon Nightly c666da0
+
+- Fix empty head properties, HUD faces, frame-local overrides and loader recovery. Separate player and head budgets and prioritize local and visible players.
+- Update resource pack, wing and atlas hooks. WSL2 Native Build passed. LAN and in-game rendering need verification.
+
 ## 0.3.0-alpha.1
 
 This prerelease builds on 0.2.9 Preview.2 and targets testers using Minecraft Java 26.3 and the pinned Horizon build `f1bb66f` (Native API 0.2). [Build guide](BUILD.md)
