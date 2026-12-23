@@ -3,7 +3,7 @@
 <p align="center"><strong>A native Rust client texture loader for Horizon</strong></p>
 
 <p align="center">
-  <a href="https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1"><img src="https://img.shields.io/badge/Version-0.3.0--alpha.1-b25a7a?style=flat-square&amp;labelColor=4f5152" alt="Version 0.3.0-alpha.1 (pre-release)"></a>
+  <a href="horizon-mod.toml"><img src="https://img.shields.io/badge/Version-1.0.0-b25a7a?style=flat-square&amp;labelColor=4f5152" alt="Version 1.0.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-4076a4?style=flat-square&amp;labelColor=4f5152" alt="License GPL-3.0-only"></a>
   <a href="BUILD.md"><img src="https://img.shields.io/badge/Minecraft-26.3-4f806a?style=flat-square&amp;labelColor=4f5152" alt="Minecraft Java 26.3"></a>
   <a href="https://playhorizon.dev/"><img src="https://img.shields.io/badge/Loader-Horizon-9b6e2e?style=flat-square&amp;labelColor=4f5152" alt="Horizon Loader"></a>
@@ -18,43 +18,45 @@ Horizon CSL brings player skins, capes, separate Elytra wings, and player head t
 
 ![A player wearing a custom cape in a Horizon single-player world on Windows](docs/media/alpha.1-cape.webp)
 
-<sub>In-game capture from the pinned Horizon build · Custom cape in a Windows single-player world</sub>
+<sub>Earlier Windows single-player capture from Alpha.1</sub>
 
 ## Version and status
 
 > [!IMPORTANT]
-> **0.3.0-alpha.1 is now available as a public Alpha pre-release for testers.** Overall universal-package acceptance is **PARTIAL_SUCCESS**: Windows has passing in-game evidence; Linux world entry and skin/cape display remain unverified. The Horizon LAN sender can still omit component 72 from player head items, which blocks the RC. [Download Alpha.1](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1) · [Pre-release notes](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1#user-content-english) · [Known limitations](#known-limitations)
+> **Native 1.0.0 is a test build for Horizon Nightly `c666da0`.** In-game verification is pending. For the separate WASM client, see [NCLR 1.0.0](https://github.com/xiaota888/Horizon-CSL/tree/nclr-1.0.0/nclr).
 
-Alpha.1 fixes two reproducible issues. An approved, uniquely matched auto-discovered Java provider keeps its startup settings when ordinary Loader options are edited during play and applies the new values after restart. A valid animated cape shows the first physical frame of its PNG when its residency budget is exhausted, and a later refresh can request budget again. [Changelog](CHANGELOG.en.md)
+This update handles empty property maps on named player heads, processes merged HUD batches and restores frame-local skin overrides. [Changelog](CHANGELOG.en.md) · [Earlier Alpha.1 release](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1)
 
 ## Installation and upgrades
 
 ### Supported environments
 
-Use the **official Horizon Launcher**, **Minecraft Java 26.3**, **Native API 0.2**, and pinned Horizon build **`f1bb66f353cf67f2aa4665293fc75c8d91186fc7`**. Fabric, Forge, and NeoForge instances use the separate Java CustomSkinLoader distribution. [Horizon website](https://playhorizon.dev/) · [Build guide](BUILD.md)
+Use the **official Horizon Launcher**, **Minecraft Java 26.3**, **Native API 0.2**, and pinned Horizon build **`c666da0ce8ba97d5542e9d321d40f9df10455e29`**. Fabric, Forge, and NeoForge instances use the separate Java CustomSkinLoader distribution. [Horizon website](https://playhorizon.dev/) · [Build guide](BUILD.md)
 
-| Environment | Alpha pre-release verification |
+| Environment | Native 1.0.0 verification |
 | --- | --- |
-| Windows x64 | Pinned SDK check, HMOD packaging, official Launcher Native Build, and a single-player in-game check passed |
-| Ubuntu WSL2 x86_64 | The same universal HMOD passed the official Launcher Native Build and resource registration. Linux startup encountered missing vanilla host resources; subsequent official preparation exited with code 1 because `multi-noise biome parameter tables` were missing. No world was entered; skin and cape display have not been tested |
-| Native Linux with hardware Vulkan, macOS, mobile, and other launchers | Equivalent in-game verification is pending. See below for the status of NCLR Native and WASM |
+| Windows x64 | Build and in-game tests pending for this version |
+| Ubuntu WSL2 x86_64 | HMOD checks and Launcher Native Build passed. World entry, skins and capes remain unverified. |
+| Other platforms | In-game tests pending |
 
 ### Install
 
 1. Create or clone a test instance in the official Launcher with the Minecraft and Horizon builds listed above.
-2. Download the Alpha.1 [universal HMOD: Horizon-CSL-0.3.0-alpha.1.hmod](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1.hmod) (the same file for Windows and Linux) and verify its SHA-256 against [SHA256SUMS.txt](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/SHA256SUMS.txt). The [source ZIP](https://github.com/xiaota888/Horizon-CSL/releases/download/v0.3.0-alpha.1/Horizon-CSL-0.3.0-alpha.1-source.zip) is available for review or local builds.
+2. Download [Horizon-CSL-1.0.0.hmod](dist/Horizon-CSL-1.0.0.hmod) using **Download raw file**. Check the file against [SHA256SUMS.txt](dist/SHA256SUMS.txt). Windows and Linux use the same source package.
 3. Open **Mods** in the instance, import the `.hmod`, and enable it. Verify the source, approve native code when prompted, and run **Native Build**. The HMOD contains source code, which the Launcher compiles for your platform with the pinned SDK.
 4. Start the instance and check skins and capes in a single-player world. The first lookup creates `CustomSkinLoader/CustomSkinLoader.json` under the instance player directory. [Configuration reference](docs/configuration.md)
 
 Open **Options → Mods → Horizon CSL → Config** in-game. **Capes** and **Transparent skin** offer **Use JSON setting / Enabled / Disabled**. Overrides are saved and applied while running; the original JSON is preserved. Source order and permissions remain in the configuration file.
 
-### Upgrade from Preview.2 or roll back
+### Upgrade or roll back
 
 1. Close the game. Back up the instance or make a copy for testing. Keep the old HMOD, `CustomSkinLoader/`, and any `caches/horizon-csl/` data you want to retain.
 2. Disable the old CSL package in the test instance, import the target HMOD, and rerun **Native Build**. Compatible configurations retain source order, disabled entries, extension fields, and explicitly empty lists. Java Worker installation, versions, dependencies, and source options apply after restart. Disabling or removing an entry, or revoking its approval, can invalidate the old source while the game is running.
 3. To roll back, close the instance, restore the backup and previous HMOD, and rerun **Native Build** for the previous version. [Configuration and recovery](docs/configuration.md) · [Java Worker guide](docs/java-worker.md)
 
 ## Features
+
+In-game observations below come from earlier builds.
 
 | Feature | Behavior and verification |
 | --- | --- |
@@ -110,7 +112,7 @@ Edit `CustomSkinLoader/CustomSkinLoader.json` under the instance player director
 ## Known limitations
 
 > [!WARNING]
-> **The Horizon LAN sender can omit `minecraft:profile` (component 72) from player head items.** Players may see the default head. An isolated patched sender passed receipt, vanilla Java 26.3 decoding, and head rendering checks. End-to-end verification is pending on an official Horizon release containing the fix. [Upstream fix !21313](https://gitlab.com/horizon-rust/horizon/-/merge_requests/21313) · [Official Horizon release catalog](https://dl.playhorizon.dev/catalog.json)
+> **Player heads require component 72.** The pinned Nightly implements sending and removing `minecraft:profile`. Older senders may omit it. LAN item, hand and placed-head rendering still need a two-client test.
 
 | Area | Evidence and coverage gaps |
 | --- | --- |
@@ -118,10 +120,10 @@ Edit `CustomSkinLoader/CustomSkinLoader.json` under the instance player director
 | Official signed Elytra | Earlier footage shows custom local wings. Two live rosters lacked an Elytra slot. A genuine Mojang-signed positive sample with a separate Elytra texture is still needed |
 | Java v15.1 production compatibility | Controlled JAR/ZIP and synthetic-cache tests exist. Traceable historical production ProfileCache originals, authorized third-party production SPI archives, and real callback evidence are still needed. The current integration uses a separate Worker per provider |
 | GPU memory | In the controlled RTX 5070 Ti rerun, median phase-aligned WDDM dedicated process memory increased by **78.70 MiB**. All tracked Vulkan objects and bound device memory were released. The cause of the increase and physical VRAM reclamation remain unresolved. Further attempts have stopped |
-| Launcher and Worker boundaries | NCLR Native/WASM verification is paused pending an upstream reply. The Windows AppContainer/LPAC isolation approach is paused. Same-directory hard linking was denied in the isolated MXC copy and related attempts stopped. Production Worker changes take effect on restart, and live migration is disabled |
+| Launcher and Worker boundaries | The NCLR WASM port is tested separately. The Windows AppContainer/LPAC isolation approach is paused. Same-directory hard linking was denied in the isolated MXC copy and related attempts stopped. Production Worker changes take effect on restart, and live migration is disabled |
 | Cape budget and sidecar interaction | If the budget is exhausted on first load and the same PNG's `.mcmeta` sidecar later becomes denied or temporarily unavailable, the full sheet may replace the first-frame fallback. This sequence was identified by static review and still needs reproduction |
 
-Linux in-game acceptance is blocked by host resource preparation; the evidence does not establish an HMOD defect. In-game checks on other launchers and sustained multiplayer resource pressure also remain open. [Alpha.1 pre-release notes](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1#user-content-english) · [Full known-issues list](KNOWN_ISSUES.md) · [Worker platform boundaries](docs/java-worker-isolation.md)
+Historical Alpha.1 result — Linux in-game acceptance is blocked by host resource preparation; the evidence does not establish an HMOD defect. In-game checks on other launchers and sustained multiplayer resource pressure also remain open. [Alpha.1 pre-release notes](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1#user-content-english) · [Full known-issues list](KNOWN_ISSUES.md) · [Worker platform boundaries](docs/java-worker-isolation.md)
 
 ## Build and verification
 
@@ -133,7 +135,7 @@ cargo test --locked --lib
 cargo horizon-mod build
 ```
 
-Cargo tests cover Rust library logic. The official Launcher **Native Build** validates compilation and linking at the host injection points. Historical Alpha.1 automated results were: Windows Rust 243 passed, 0 failed, 23 ignored; a separate Windows Java 21 fixture run had 23 passed; Ubuntu WSL2 Rust had 245 passed, 0 failed, 24 ignored. Ignored tests are not counted as passes, and these tests were not rerun for this README audit. Existing Windows in-game evidence covers cape frame changes and an HD texture upload; builds passing on both platforms do not mean Linux in-game acceptance passed. [Platform matrix and verification scope](https://github.com/xiaota888/Horizon-CSL/releases/tag/v0.3.0-alpha.1#user-content-english) · [Build outputs](BUILD.md#native-模组和产物)
+Native 1.0.0 passed 255 Rust tests on Ubuntu WSL2. The 24 Java Worker tests requiring fixtures were skipped. The packaging tool writes the HMOD before exiting with code 1 because it cannot compile Mixins directly. Verify the package separately and run Launcher Native Build. [Build guide](BUILD.md)
 
 ## Feedback and contact
 

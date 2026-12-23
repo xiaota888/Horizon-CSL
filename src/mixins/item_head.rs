@@ -20,25 +20,32 @@ fn item_head(host: &Host<'_>, profile: &Value) -> ::core::ops::ControlFlow<Optio
     {
         return Break(Some(location));
     }
-    // SDK 与模组各自编译了 serde_json。只在首次遇到此组件时转换字节。
+    // 只缓存成功解析的有界资料；逐项淘汰，避免大批头像导致整表反复失效。
     ::std::thread_local! {
-        static HEADS: ::std::cell::RefCell<::std::collections::HashMap<Value, Option<HeadProfile>>> =
+        static HEADS: ::std::cell::RefCell<::std::collections::HashMap<Value, (HeadProfile, u64)>> =
             ::std::cell::RefCell::new(::std::collections::HashMap::new());
+        static REJECTED: ::std::cell::RefCell<horizon::head::RejectedHeads> =
+            ::std::cell::RefCell::new(horizon::head::RejectedHeads::default());
+        static CLOCK: ::std::cell::Cell<u64> = const { ::std::cell::Cell::new(0) };
     }
     let parsed = HEADS.with_borrow_mut(|heads| {
-        if let Some(cached) = heads.get(profile) {
-            return cached.clone();
+        let now = CLOCK.with(|clock| {
+            clock.set(clock.get().wrapping_add(1));
+            clock.get()
+        });
+        if let Some((head, seen)) = heads.get_mut(profile) {
+            *seen = now;
+            return Some(head.clone());
         }
-        let raw = profile.to_string();
-        if raw.len() > 96 * 1024 {
-            return None;
+        let head = REJECTED.with_borrow_mut(|cache| {
+            cache.parse(profile, |dst| serde_json::to_writer(dst, profile).is_ok())
+        })?;
+        if heads.len() >= 256 {
+            let oldest = heads.values().map(|(_, seen)| *seen).min();
+            heads.retain(|_, (_, seen)| Some(*seen) != oldest);
         }
-        let head = HeadProfile::parse_json(&raw).ok();
-        if heads.len() >= 128 {
-            heads.clear();
-        }
-        heads.insert(profile.clone(), head.clone());
-        head
+        heads.insert(profile.clone(), (head.clone(), now));
+        Some(head)
     });
     let Some(head) = parsed else {
         return Break(Some(horizon_client::tab_list::default_skin(0).into()));

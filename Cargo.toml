@@ -1,6 +1,6 @@
 [package]
 name = "horizon-csl"
-version = "0.3.0-alpha.1"
+version = "1.0.0"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Native Horizon port of CustomSkinLoader (in development)"
@@ -21,14 +21,14 @@ log = "0.4"
 uuid = { version = "1", features = ["v4", "serde"] }
 ureq = { version = "2", default-features = false, features = ["native-tls"] }
 native-tls = "=0.2.14"
-url = "=2.5.8"
-flate2 = "=1.1.10"
+url = "=2.5.9"
+flate2 = "=1.1.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = "=0.2.190"
+libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
-# SDK 的 errno/rustix/tempfile 图绑定 windows-sys 0.59，不能升级其边。
+# CSL 直接使用 windows-sys 0.59，SDK 的传递依赖可使用不同版本。
 schannel = "=0.1.27"
 windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Memory"] }
 

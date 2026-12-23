@@ -38,6 +38,8 @@ fn native_menu_profile_overrides_preserve_json_defaults() {
 
 use mod_api::{self, ClientHost, ClientSetupEvent, ClientStoppingEvent, Hooks};
 
+const HORIZON_BUILD: &str = "c666da0";
+
 #[derive(Default)]
 struct Mod;
 
@@ -84,8 +86,8 @@ impl Hooks for Mod {
         #[cfg(not(target_arch = "wasm32"))]
         horizon::diagnostics::start();
         log::info!(
-            "Horizon CSL {} 初始化；目标 Horizon f1bb66f / Minecraft 26.3",
-            env!("CARGO_PKG_VERSION")
+            "Horizon CSL {} 初始化；目标 Horizon {} / Minecraft 26.3",
+            env!("CARGO_PKG_VERSION"), HORIZON_BUILD
         );
     }
     fn client_resources_reloaded(

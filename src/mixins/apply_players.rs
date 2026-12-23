@@ -21,31 +21,40 @@ fn apply_players(value: (), game: &mut Game<'_>) {
         SPECTATOR_VIEW.with_borrow_mut(|view| spectator::refresh(view, None));
         return;
     };
-    let mut players: Vec<_> = remote
-        .players
-        .iter()
-        .filter(|(uuid, _)| !server_profiles::left(**uuid))
-        .map(|(uuid, name)| horizon_csl::horizon::Identity::new(*uuid, name.clone()))
-        .collect();
-    if !players.iter().any(|p| p.uuid == remote.profile) {
-        players.push(horizon_csl::horizon::Identity::new(
-            remote.profile,
-            remote.profile_name.clone(),
-        ));
-    }
+    // 以 UUID 去重，优先本机和当前世界中的玩家。实体离开与玩家列表移除可能不同步。
+    let mut seen = std::collections::HashSet::new();
+    let mut players = Vec::new();
+    let mut add = |uuid, name: &String| {
+        if seen.insert(uuid) && (uuid == remote.profile || !server_profiles::left(uuid)) {
+            players.push(horizon_csl::horizon::Identity::new(uuid, name.clone()));
+        }
+    };
+    add(remote.profile, remote.players.get(&remote.profile).unwrap_or(&remote.profile_name));
     for (id, uuid) in &remote.level_players {
-        // RemovePlayerInfo and RemoveEntities are separate. A retained
-        // level entity must not start a new profile request for a departed UUID.
-        if !players.iter().any(|p| p.uuid == *uuid) && !server_profiles::left(*uuid) {
-            if let Some(name) = remote.level_player_names.get(id) {
-                players.push(horizon_csl::horizon::Identity::new(*uuid, name.clone()));
-            }
+        if let Some(name) = remote.players.get(uuid).or_else(|| remote.level_player_names.get(id)) {
+            add(*uuid, name);
+        }
+    }
+    for (uuid, name) in &remote.players {
+        add(*uuid, name);
+    }
+    // 建立本次更新的索引，后面的纹理写回不改变 mobs 的排列。
+    let mut by_player = std::collections::HashMap::<u128, Vec<usize>>::new();
+    for (index, mob) in game.mobs.iter().enumerate() {
+        if &*mob.kind.id == "minecraft:player"
+            && let Some(uuid) = remote.level_players.get(&(mob.id as i32))
+        {
+            by_player.entry(*uuid).or_default().push(index);
         }
     }
     // 不从 Horizon 的 signed=存在签名 快照回退；只使用完整原始 Property 验证结果。
     // The live session owns the address. The reconnect target can refer to a previous server.
-    let address = (game.integrated.is_none() && !game.server_is_lan() && remote.logged_in)
-        .then(|| remote.session.address.clone());
+    // 本地分屏走内存连接，只有外部会话才检查 LAN 发现标记。
+    let address = (game.integrated.is_none()
+        && remote.external_server
+        && !game.last_server.lan()
+        && remote.logged_in)
+    .then(|| remote.session.address.clone());
     for player in &mut players {
         player.player = true;
         if let Some(snapshot) = horizon_csl::horizon::server_profiles::snapshot(player.uuid) {
@@ -130,12 +139,7 @@ fn apply_players(value: (), game: &mut Game<'_>) {
         if diagnostics::enabled() && result.skin.as_ref().is_some() {
             verified.insert(result.uuid, result.signed_skin);
         }
-        let ids: std::collections::HashSet<_> = remote
-            .level_players
-            .iter()
-            .filter(|(_, uuid)| **uuid == result.uuid)
-            .map(|(id, _)| *id as u32)
-            .collect();
+        let indices = by_player.get(&result.uuid).map_or(&[][..], Vec::as_slice);
         let own = remote.profile == result.uuid;
         let selected_skin = match &result.skin {
             horizon_csl::horizon::state::Change::Set(skin) => {
@@ -148,16 +152,14 @@ fn apply_players(value: (), game: &mut Game<'_>) {
             horizon_csl::horizon::state::Change::Keep => None,
         };
         let skin_layers = selected_skin.and_then(|(location, slim)| {
-            let kind = game
-                .mobs
-                .iter()
-                .find(|mob| ids.contains(&mob.id))
+            let kind = indices.first().map(|&i| &game.mobs[i])
                 .or_else(|| game.player_model.as_ref().filter(|_| own))?
                 .kind
                 .clone();
             game.skin_3d_model(&kind, location, slim)
         });
-        for mob in game.mobs.iter_mut().filter(|m| ids.contains(&m.id)) {
+        for &index in indices {
+            let mob = &mut game.mobs[index];
             if let Some((location, slim)) = selected_skin {
                 mob.skin = Some(location.into());
                 mob.slim = slim;
@@ -190,6 +192,8 @@ fn apply_players(value: (), game: &mut Game<'_>) {
             }
         }
     }
+    // 宿主的帧内覆盖优先，刷新还原快照，不重复向其他模组请求皮肤。
+    game.reapply_local_player_skin_override();
     if let Some(remote) = game.remote.as_mut() {
         remote.skins_revision = horizon_csl::horizon::state::commit_tab_revision(
             &remote.skins,

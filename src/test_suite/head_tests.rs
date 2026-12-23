@@ -307,3 +307,96 @@ fn head_public_key_failure_reaches_resolver_and_never_accepts_unverified_propert
         Err(Error::Security(_))
     ));
 }
+
+#[test]
+fn head_property_map_matches_unsigned_list_without_losing_identity() {
+    let map = json!({"name":" ","id":[-1,2,3,4],"properties":{"other":["a"],"textures":["e30="]}});
+    let list =
+        json!({"name":" ","id":[-1,2,3,4],"properties":[{"name":"textures","value":"e30="}]});
+    let identity = |doc| HeadProfile::parse(&doc).unwrap().identity().unwrap();
+    let mapped = identity(map);
+    let standard = identity(list);
+    assert_eq!(mapped.uuid, standard.uuid);
+    assert_eq!(mapped.texture_property, standard.texture_property);
+    assert_eq!(mapped.texture_property.as_deref(), Some("e30="));
+    assert_eq!(mapped.texture_signature, None);
+    assert!(mapped.name.is_empty());
+}
+
+#[test]
+fn head_property_map_rejects_ambiguous_or_malformed_data() {
+    for properties in [
+        json!({"textures":["one","two"]}),
+        json!({"textures":[]}),
+        json!({"textures":[{"value":"x","signature":"sig"}]}),
+        json!({"textures":"x"}),
+        json!({"textures":["x"],"other":vec!["";64]}),
+        json!({"textures":["x".repeat(65537)]}),
+    ] {
+        assert!(HeadProfile::parse(&json!({"name":"Alex","properties":properties})).is_err());
+    }
+}
+
+#[test]
+fn empty_map_keeps_valid_identity_and_empty_unrelated_lists_do_not_mask_textures() {
+    for doc in [
+        json!({"name":"Alex","properties":{}}),
+        json!({"name":"Alex","properties":{"other":[]}}),
+        json!({"name":"Alex","properties":[]}),
+    ] {
+        let identity = HeadProfile::parse(&doc).unwrap().identity().unwrap();
+        assert_eq!(identity.name, "Alex");
+        assert!(identity.texture_property.is_none());
+    }
+    let uuid = HeadProfile::parse(&json!({"id":[0,0,0,7],"properties":{}})).unwrap();
+    assert_eq!(uuid.id, Some(7));
+    let inline = HeadProfile::parse(&json!({"properties":{"other":[],"textures":["e30="]}})).unwrap();
+    assert_eq!(inline.property.unwrap().value, "e30=");
+}
+
+#[test]
+fn merged_inline_batches_resolve_tail_and_clear_conflicting_aliases() {
+    use crate::horizon::head::inline_faces;
+    for size in [128, 129, 256, 320] {
+        let mut rows: Vec<_> = (0..size).map(|i| (i as u128, format!("Alex{i}"))).collect();
+        if size > 128 {
+            rows[128] = (0, "aLeX0".to_string());
+        }
+        for _ in 0..2 {
+            let faces = inline_faces(&rows, |(id, name)| (*id, Some(name), format!("skin/{name}")));
+            let expected = if size > 128 { "" } else { "skin/Alex0" };
+            assert_eq!(faces["name:alex0"], expected);
+            assert_eq!(faces[&format!("id:{:032x}", 0)], expected);
+            if size > 129 {
+                assert_eq!(faces[&format!("name:alex{}", size - 1)], format!("skin/Alex{}", size - 1));
+            }
+            rows.reverse();
+        }
+    }
+}
+
+#[test]
+fn bounded_head_writer_rejects_oversize_without_poisoning_next_parse() {
+    use crate::horizon::head::parse_bounded;
+    let parse = |doc: serde_json::Value| parse_bounded(|dst| serde_json::to_writer(dst, &doc).is_ok());
+    assert!(parse(json!({"name":"Alex","other":"x".repeat(100_000)})).is_none());
+    assert_eq!(parse(json!("Alex")).unwrap().name.as_deref(), Some("Alex"));
+}
+
+#[test]
+fn loader_agent_matches_manifest_target() {
+    let manifest = include_str!("../../horizon-mod.toml");
+    let target = manifest.lines().find_map(|s| s.strip_prefix("horizon = ")).unwrap().trim_matches('"');
+    assert_eq!(crate::network::user_agent(Some("{MOD_LOADER_VERSION}")), &target[..7]);
+}
+
+#[test]
+fn repeated_oversize_head_skips_conversion_but_updated_value_is_reparsed() {
+    let mut cache = crate::horizon::head::RejectedHeads::default();
+    let mut doc = json!({"name":"Alex","extra":"x".repeat(100_000)});
+    assert!(cache.parse(&doc, |dst| serde_json::to_writer(dst, &doc).is_ok()).is_none());
+    assert!(cache.parse(&doc, |_| panic!("repeated conversion")).is_none());
+    doc["extra"] = json!("small");
+    let parsed = cache.parse(&doc, |dst| serde_json::to_writer(dst, &doc).is_ok()).unwrap();
+    assert_eq!(parsed.name.as_deref(), Some("Alex"));
+}

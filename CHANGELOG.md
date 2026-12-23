@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.en.md)
 
+## 1.0.0 · Horizon Nightly c666da0
+
+- 修正头颅空属性、HUD 头像、帧内皮肤覆盖和加载失败后的恢复。玩家与头颅分别限制缓存，优先本机和场景玩家。
+- 对齐宿主资源包、鞘翅和图集接口。WSL2 Native Build 通过，双端 LAN 和实机渲染待验。
+
 ## 0.3.0-alpha.1
 
 本次预发布从 0.2.9 Preview.2 开发而来，面向使用 Minecraft Java 26.3、固定 Horizon `f1bb66f`（Native API 0.2）的测试者。 [构建说明](BUILD.md)

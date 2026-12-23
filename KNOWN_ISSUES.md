@@ -1,4 +1,8 @@
-# Horizon CSL 0.3.0-alpha.1 已知问题
+# Horizon CSL 1.0.0 已知问题
+
+固定 Nightly c666da0 已实现组件 72 收发，双端 LAN 头颅显示、Windows、GPU 和其他模组共存待验。NCLR WASM 单独维护，尚未移植头颅。
+
+## 0.3.0-alpha.1 历史记录与待复核项
 
 | ID / 优先级 | 平台与当前状态 | 证据、缺口及下一动作 |
 | --- | --- | --- |

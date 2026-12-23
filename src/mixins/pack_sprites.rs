@@ -6,7 +6,7 @@ fn pack_sprites(
 ) -> horizon_client::Result<horizon_assets::resource_source::ResourceRoot> {
     use horizon_assets::resource_source::Resource;
     use horizon_csl::horizon::pack_wings;
-    // 此接点与 f1bb66f 的资源包选择和数据层同步。完成宿主合并后再添加 CSL 纹理。
+    // 与 c666da0 的启动资源合并保持一致，在宿主处理完资源后追加 CSL 纹理。
     let mut all = packs::discover(vanilla, &packs_dir());
     all.extend(super::pack_finders::discover(
         mod_api::PackType::ClientResources,
@@ -15,13 +15,7 @@ fn pack_sprites(
     let mut enabled = packs::enabled(&all, selected);
     enabled.extend_from_slice(server);
     let base = super::mods::content_root(vanilla, mod_sources)?;
-    let source = packs::resources(base.source().clone(), &enabled)?;
-    let root = horizon_assets::resource_source::ResourceRoot::new(
-        base.prepared().to_path_buf(),
-        cache_dir(),
-        source,
-    )
-    .with_data(base.data().clone(), base.data_changes().clone());
+    let csl_root = compose_root(base, &enabled)?;
     let mut sprites = std::collections::BTreeMap::new();
     for size in horizon_csl::horizon::hd_atlas::LARGE_SLOT_SIDES {
         sprites.insert(
@@ -33,7 +27,7 @@ fn pack_sprites(
         "assets/horizon_csl/atlases/runtime_hd_slots.json".into(),
         Resource::bytes(pack_wings::large_slot_atlas()),
     );
-    let source = root.source();
+    let source = csl_root.source();
     let legacy = source.contains(pack_wings::LEGACY_ASSET);
     let asset = if legacy { pack_wings::LEGACY_ASSET } else { pack_wings::MODERN_ASSET };
     let mut composite_source = Vec::new();
@@ -56,6 +50,6 @@ fn pack_sprites(
         }
     }
     sprites.insert(pack_wings::COMPOSITE_SOURCE.into(), Resource::bytes(composite_source));
-    let blocks = root.runtime_block_sprites().to_vec();
-    Ok(root.with_runtime_textures(sprites, blocks))
+    let blocks = csl_root.runtime_block_sprites().to_vec();
+    Ok(csl_root.with_runtime_textures(sprites, blocks))
 }

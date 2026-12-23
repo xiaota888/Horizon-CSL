@@ -1,8 +1,8 @@
-# Horizon CSL 0.3.0-alpha.1 构建说明
+# Horizon CSL 1.0.0 构建说明
 
 ## 前置条件
 
-需要 Horizon 官方 Launcher、`cargo-horizon-mod`、Rust 1.99.1 和 Minecraft Java 26.3 资源。供实机使用的 Horizon 构建为 `f1bb66f353cf67f2aa4665293fc75c8d91186fc7`，SDK 格式 6，Native API 0.2，Mixin 修订 `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`。玩家资源通过官方 Launcher 准备。源码 ZIP 不包含游戏资源或 SDK。 [Horizon 官方网站](https://playhorizon.dev/)
+需要 Horizon 官方 Launcher、`cargo-horizon-mod`、Rust 1.99.1 和 Minecraft Java 26.3 资源。供实机使用的 Horizon 构建为 `c666da0ce8ba97d5542e9d321d40f9df10455e29`，SDK 格式 6，Native API 0.2，Mixin 修订 `4b21053b491513f3991272cca1898e39889de06c`。玩家资源通过官方 Launcher 准备。源码 ZIP 不包含游戏资源或 SDK。 [Horizon 官方网站](https://playhorizon.dev/)
 
 ## Windows x64
 
@@ -40,10 +40,10 @@ SDK 检查、HMOD 打包及本轮与历史 Linux 验证范围见 [测试报告](
 官方 Launcher 中创建测试实例并导入 `.hmod`，启用后执行 Native Build。既有验收使用以下入口，实例应已启用待验收 HMOD。
 
 ```text
-horizon-launcher native-build --instance "Horizon CSL Test" --version nightly-2026-11-22-f1bb66f --trust-native-code
+horizon-launcher native-build --instance "Horizon CSL Test" --version nightly-2026-12-20-c666da0 --trust-native-code
 ```
 
-- `cargo horizon-mod build` 输出 `target/horizon-mod/horizon_csl.hmod`。HMOD 是源代码包。
+- `cargo horizon-mod build` 输出 `target/horizon-mod/horizon_csl.hmod`。该工具写出源码包后，直接编译 Mixin 会退出 1。核对日志，使用 `cargo horizon-mod check target/horizon-mod/horizon_csl.hmod --json` 独立检查，再由 Launcher 编译。
 - 普通 Cargo 输出位于 `target/`，或由 `CARGO_TARGET_DIR` 指定。普通 Cargo 不编译作为宿主注入点的所有 Mixin helper。
 - 原生库由 Launcher 放在它管理的版本目录。实际加载需使用同一个固定宿主。构建成功、SDK 检查通过和游戏实机显示应分别验收。
 
