@@ -1,0 +1,13 @@
+id = "horizon_csl_nclr"
+name = "Horizon CSL (NCLR)"
+version = "1.0.0"
+description = "自定义皮肤与静态披风。向选定站点发送玩家名，默认 LittleSkin。Custom skins and static capes. Sends player names to your selected service (LittleSkin by default)."
+authors = ["xiaota888"]
+license = "GPL-3.0-only"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[wasm]
+sha512 = "2fb20981be51c8dceca6c21ca777d4c06d61fd1f8f1633ab5a9649f3d271f21ce2af5764900f5d686360ce8a41ef40e877df66e1fb879e5515332ee178620b5e"
+toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"

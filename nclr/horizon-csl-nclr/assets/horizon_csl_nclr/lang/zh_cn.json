@@ -1,0 +1,12 @@
+{
+  "horizon_csl_nclr.source": "皮肤站",
+  "horizon_csl_nclr.little": "LittleSkin",
+  "horizon_csl_nclr.blessing": "BlessingSkin",
+  "horizon_csl_nclr.off": "关闭网络外观",
+  "horizon_csl_nclr.source_hint": "向所选站点发送玩家名。切换后重新查询。",
+  "horizon_csl_nclr.only_self": "只查询自己",
+  "horizon_csl_nclr.cape": "显示自定义披风",
+  "horizon_csl_nclr.transparent": "允许透明皮肤",
+  "horizon_csl_nclr.prefer": "优先使用玩家列表中的皮肤和披风",
+  "horizon_csl_nclr.prefer_hint": "仅补齐缺少的纹理，服务器资料可能未经签名验证。"
+}

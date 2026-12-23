@@ -1,0 +1,12 @@
+{
+  "horizon_csl_nclr.source": "Skin service",
+  "horizon_csl_nclr.little": "LittleSkin",
+  "horizon_csl_nclr.blessing": "BlessingSkin",
+  "horizon_csl_nclr.off": "Off",
+  "horizon_csl_nclr.source_hint": "Sends player names to the selected service. Switching refreshes appearances.",
+  "horizon_csl_nclr.only_self": "Only query my player",
+  "horizon_csl_nclr.cape": "Show custom capes",
+  "horizon_csl_nclr.transparent": "Allow transparent skins",
+  "horizon_csl_nclr.prefer": "Prefer skins and capes from the player list",
+  "horizon_csl_nclr.prefer_hint": "Fill missing textures only. Listed textures may be unsigned."
+}

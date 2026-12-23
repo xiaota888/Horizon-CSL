@@ -1,0 +1,12 @@
+[package]
+name = "csl-nclr-tests"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../horizon-csl-nclr/src/lib.rs"
+
+[dependencies]
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+serde_json = { version = "=1.0.151", features = ["preserve_order"] }

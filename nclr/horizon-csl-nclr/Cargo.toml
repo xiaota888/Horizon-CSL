@@ -1,0 +1,13 @@
+[package]
+name = "horizon-csl-nclr"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+horizon-mod-api = { path = "../kit/nclr-java-mod-port-kit/sdk-tree/crates/horizon-mod-api" }
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+serde_json = { version = "=1.0.151", features = ["preserve_order"] }
+
+[workspace]
