@@ -300,6 +300,70 @@ fn changing_options_discards_pixels_and_disables_cape() {
 }
 
 #[test]
+fn all_tab_entries_are_served_once_with_local_first() {
+    let mut e = Engine::new();
+    let mut m = Mock::default();
+    let roster = || (1..=80).rev().map(|i| (i, format!("P{i}")));
+    e.roster(&mut m, roster());
+    for _ in 0..80 {
+        m.next = Some(Reply::Missing);
+        e.tick(&mut m);
+        e.roster(&mut m, roster());
+    }
+    assert_eq!(m.urls.len(), 80);
+    for (i, (url, _)) in m.urls.iter().enumerate() {
+        assert!(url.ends_with(&format!("/P{}.json", 80 - i)));
+    }
+}
+
+#[test]
+fn late_tab_skin_wins_during_download_and_reload_without_losing_cape() {
+    let mut e = Engine::new();
+    let mut m = Mock::default();
+    e.configure(&mut m, Options { prefer_profile: true, ..Default::default() });
+    e.roster(&mut m, [(17, "Alex".into())]);
+    e.tick(&mut m);
+    reply(&mut e, &mut m, br#"{"skin":"s","cape":"c"}"#.to_vec());
+    m.listed = (true, false);
+    reply(&mut e, &mut m, image(64, 64));
+    reply(&mut e, &mut m, image(64, 32));
+    assert_eq!(m.writes, [(17, Slot::Cape, 8192)]);
+    m.listed = (false, false);
+    e.roster(&mut m, [(17, "Alex".into())]);
+    e.tick(&mut m);
+    reply(&mut e, &mut m, br#"{"skin":"s","cape":"c"}"#.to_vec());
+    assert_eq!(m.writes.len(), 2);
+    m.listed = (true, false);
+    e.reloaded();
+    e.tick(&mut m);
+    e.tick(&mut m);
+    assert_eq!(m.cleared, [(17, Slot::Skin(false))]);
+    assert_eq!(m.writes.last(), Some(&(17, Slot::Cape, 8192)));
+}
+
+#[test]
+fn reload_retries_transient_failure_and_stops_on_persistent_rejection() {
+    let (mut e, mut m) = both();
+    e.reloaded();
+    m.reject = true;
+    e.tick(&mut m);
+    assert!(m.cleared.is_empty());
+    m.reject = false;
+    e.tick(&mut m);
+    e.tick(&mut m);
+    assert_eq!(m.writes.len(), 4);
+    e.reloaded();
+    m.reject = true;
+    for _ in 0..8 {
+        e.tick(&mut m);
+    }
+    assert_eq!(m.cleared.len(), 2);
+    m.reject = false;
+    e.tick(&mut m);
+    assert_eq!(m.writes.len(), 4);
+}
+
+#[test]
 fn listed_textures_take_priority_per_slot() {
     for (listed, suffix) in [
         ((true, false), "c"),

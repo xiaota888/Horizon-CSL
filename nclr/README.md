@@ -6,13 +6,13 @@
 
 默认向 LittleSkin 发送玩家列表中的玩家名。进入世界前可在模组设置中选择只查询自己、更换到 BlessingSkin 或关闭查询。支持皮肤与静态披风，独立鞘翅、玩家头颅和 Java Worker 尚未移植。
 
-26 项逻辑测试通过。官方 Kit v2 当前标准库通过链接、API 和初始化检查。完整目录扫描在历史 legacy-darwin 库失败。客户端注册、设置、真实网络和渲染仍需实机验证。
+29 项逻辑测试通过。覆盖 Kit 提供的最多 80 名玩家，优先本机。启用列表纹理优先时，下载完成及重载前分别复核皮肤和披风。重载上传失败后重试一次。官方 Kit v2 当前标准库通过链接、API 和初始化检查。此前完整目录扫描在历史 legacy-darwin 库失败。客户端注册、设置、真实网络和渲染仍需实机验证。
 
 ## English
 
 This directory contains the NCLR WASM client port. Load one version at a time. By default the mod sends player names from the player list to LittleSkin. Before joining a world, you can restrict queries to yourself, select BlessingSkin or disable queries. Skins and static capes are implemented. Separate elytra, player heads and Java workers are pending.
 
-26 logic tests passed. Linking, API checks and initialization passed with the current Kit v2 standard library. Scanning all libraries failed on the historical legacy-darwin library. Registration, settings, live networking and rendering still require a device test.
+29 logic tests passed. The client processes up to 80 Tab entries, local player first. With profile preference enabled, it checks skins and capes separately before binding and restoring. A failed restore is retried once. Linking, API checks and initialization passed with the current Kit v2 standard library. An earlier scan of all libraries failed on the historical legacy-darwin library. Registration, settings, live networking and rendering still require a device test.
 
 ## Build
 

@@ -3,11 +3,12 @@ use crate::{
     provider::{Model, parse_custom},
     texture,
 };
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::{cache::Cache, options::Options};
 use std::rc::Rc;
-const MAX_PLAYERS: usize = 32;
+// Kit v2 ClientSession::client_tab_list 最多提供 80 项，网络仍一次只处理一项。
+const MAX_PLAYERS: usize = 80;
 const PROFILE_LIMIT: usize = 32 * 1024;
 const PNG_LIMIT: usize = 1024 * 1024;
 const DEADLINE: u32 = 240;
@@ -82,9 +83,29 @@ struct Binding {
 struct Player {
     name: String,
     applied: [Option<Binding>; 2],
+    listed: (bool, bool),
     wait: u32,
 }
 impl Player {
+    fn sync_listed<T: Transport>(&mut self, id: u128, host: &mut T) {
+        let listed = host.listed(id);
+        if (self.listed.0 && !listed.0) || (self.listed.1 && !listed.1) {
+            self.wait = 0;
+        }
+        self.listed = listed;
+        if listed.0 {
+            self.remove(0, id, host);
+        }
+        if listed.1 {
+            self.remove(1, id, host);
+        }
+    }
+    fn prefers_listed(&self, slot: Slot) -> bool {
+        match slot {
+            Slot::Skin(_) => self.listed.0,
+            Slot::Cape => self.listed.1,
+        }
+    }
     fn remove<T: Transport>(&mut self, index: usize, id: u128, host: &mut T) {
         if let Some(old) = self.applied[index].take() {
             host.clear(id, old.slot);
@@ -121,7 +142,7 @@ pub struct Engine<H> {
     active: Option<Active<H>>,
     cache: Cache,
     options: Options,
-    restore: VecDeque<(u128, usize)>,
+    restore: VecDeque<(u128, usize, bool)>,
 }
 impl<H: Copy> Engine<H> {
     pub fn new() -> Self {
@@ -157,7 +178,7 @@ impl<H: Copy> Engine<H> {
         for (id, p) in &self.players {
             for (index, binding) in p.applied.iter().enumerate() {
                 if binding.is_some() {
-                    self.restore.push_back((*id, index));
+                    self.restore.push_back((*id, index, false));
                 }
             }
         }
@@ -190,7 +211,7 @@ impl<H: Copy> Engine<H> {
             false
         });
         self.jobs.retain(|job| self.players.contains_key(&job.uuid));
-        self.restore.retain(|(id, _)| self.players.contains_key(id));
+        self.restore.retain(|(id, _, _)| self.players.contains_key(id));
         if self
             .active
             .as_ref()
@@ -200,15 +221,18 @@ impl<H: Copy> Engine<H> {
                 host.cancel(a.handle);
             }
         }
+        let busy: BTreeSet<_> = self.jobs.iter().map(|job| job.uuid)
+            .chain(self.active.iter().map(|a| a.job.uuid))
+            .collect();
         for id in order {
             let p = self.players.entry(id).or_insert_with(|| Player {
                 name: current[&id].clone(),
                 ..Default::default()
             });
-            if p.wait == 0
-                && !self.jobs.iter().any(|j| j.uuid == id)
-                && !self.active.as_ref().is_some_and(|a| a.job.uuid == id)
-            {
+            if self.options.prefer_profile {
+                p.sync_listed(id, host);
+            }
+            if p.wait == 0 && !busy.contains(&id) {
                 self.jobs.push_back(Job {
                     uuid: id,
                     url: format!("{root}{}.json", p.name),
@@ -255,16 +279,24 @@ impl<H: Copy> Engine<H> {
                 _ => self.failed(a.job.uuid),
             }
         }
-        if !uploaded && let Some((id, index)) = self.restore.pop_front() {
-            if let Some(p) = self.players.get_mut(&id)
-                && let Some(b) = &p.applied[index]
-            {
-                if !host.apply(id, &p.name, b.slot, &b.data) {
-                    p.remove(index, id, host);
+        if !uploaded && let Some((id, index, retried)) = self.restore.pop_front() {
+            if let Some(p) = self.players.get_mut(&id) {
+                if self.options.prefer_profile {
+                    p.sync_listed(id, host);
+                }
+                if let Some(b) = &p.applied[index]
+                    && !host.apply(id, &p.name, b.slot, &b.data)
+                {
+                    // 宿主可能正在重建资源。保留旧绑定，稍后按当前身份重试。
+                    if retried {
+                        p.remove(index, id, host);
+                    } else {
+                        self.restore.push_back((id, index, true));
+                    }
                     p.wait = RETRY;
                 }
             }
-            return;
+            uploaded = true;
         }
         // 等待网络期间也可恢复缓存，但不能覆盖已有请求句柄。
         if self.active.is_some() {
@@ -306,13 +338,19 @@ impl<H: Copy> Engine<H> {
             return;
         };
         let i = usize::from(slot == Slot::Cape);
+        if self.options.prefer_profile {
+            p.sync_listed(job.uuid, host);
+            if p.prefers_listed(slot) {
+                return;
+            }
+        }
         if host.apply(job.uuid, &p.name, slot, &data) {
             p.applied[i] = Some(Binding {
                 url: job.url,
                 slot,
                 data,
             });
-            self.restore.retain(|key| *key != (job.uuid, i));
+            self.restore.retain(|&(id, index, _)| (id, index) != (job.uuid, i));
         } else {
             p.wait = RETRY;
         }
@@ -344,11 +382,10 @@ impl<H: Copy> Engine<H> {
         let Ok(profile) = parse_custom(root, &json) else {
             return;
         };
-        let (original_skin, original_cape) = if self.options.prefer_profile {
-            host.listed(id)
-        } else {
-            (false, false)
-        };
+        if self.options.prefer_profile {
+            p.sync_listed(id, host);
+        }
+        let (original_skin, original_cape) = p.listed;
         p.wait = REFRESH;
         for (slot, link, skip) in [
             (
